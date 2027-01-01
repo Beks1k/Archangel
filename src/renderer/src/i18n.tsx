@@ -163,6 +163,21 @@ const en = {
   slashBuiltin: 'built-in',
   commandOutput: 'Command output',
   compacted: 'Conversation compacted here',
+  actWaiting: 'Waiting for Claude…',
+  actThinking: 'Thinking…',
+  actWriting: 'Writing {tool} · {size}…',
+  actResponding: 'Responding…',
+  actWorking: 'Working…',
+  actTurn: 'turn {t}',
+  actStopHint: 'Press Stop to interrupt',
+  pillWaiting: 'Waiting',
+  pillThinking: 'Thinking',
+  pillWriting: 'Writing',
+  pillResponding: 'Responding',
+  sizeKB: '{n} KB',
+  clockS: '{s}s',
+  clockM: '{m}m {s}s',
+  clockH: '{h}h {m}m',
   modelPick: 'Model: {name}. Change model',
   modelBusy: 'You can change the model when the current turn finishes.',
   modelNoList: 'The model list is not reported yet; start a session first.',
@@ -329,6 +344,21 @@ const ru: Dict = {
   slashBuiltin: 'встроенная',
   commandOutput: 'Вывод команды',
   compacted: 'Здесь диалог был сжат',
+  actWaiting: 'Ждём ответа Claude…',
+  actThinking: 'Думает…',
+  actWriting: 'Пишет {tool} · {size}…',
+  actResponding: 'Отвечает…',
+  actWorking: 'Работает…',
+  actTurn: 'ход {t}',
+  actStopHint: 'Нажмите «Стоп», чтобы прервать',
+  pillWaiting: 'Ожидает ответа',
+  pillThinking: 'Думает',
+  pillWriting: 'Пишет',
+  pillResponding: 'Отвечает',
+  sizeKB: '{n} КБ',
+  clockS: '{s} с',
+  clockM: '{m} мин {s} с',
+  clockH: '{h} ч {m} мин',
   modelPick: 'Модель: {name}. Сменить модель',
   modelBusy: 'Модель можно сменить, когда текущий ответ завершится.',
   modelNoList: 'Список моделей пока неизвестен; сначала начните сессию.',
@@ -353,6 +383,14 @@ export const I18n = createContext<{ t: T; lang: Language }>({ t: makeT('en'), la
 export const useT = () => useContext(I18n);
 
 /** "2h 14m" style duration for ms >= 0. */
+/** Stopwatch text: 12s, 1m 05s, 1h 02m. */
+export function clock(t: T, ms: number): string {
+  const sec = Math.max(0, Math.floor(ms / 1000));
+  const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
+  const p = (n: number) => String(n).padStart(2, '0');
+  return h ? t('clockH', { h, m: p(m) }) : m ? t('clockM', { m, s: p(s) }) : t('clockS', { s });
+}
+
 export function formatDuration(t: T, ms: number): string {
   const mins = Math.round(ms / 60000);
   const d = Math.floor(mins / 1440), h = Math.floor((mins % 1440) / 60), m = mins % 60;

@@ -121,4 +121,21 @@ assert.deepEqual(p.commandsFromSdk([{ name: '/compact', description: 'd', argume
   { name: 'compact', description: 'd', argumentHint: '<x>', aliases: [], builtin: false },
   { name: 'plugin', description: '', argumentHint: '', aliases: ['plugins'], builtin: true }]);
 
+// activity phases
+let act = p.activityStep(null, { type: 'message_start', message: {} }, 1);
+assert.deepEqual(act, { phase: 'waiting', tool: null, chars: 0, since: 1 });
+act = p.activityStep(act, { type: 'content_block_start', content_block: { type: 'thinking' } }, 2);
+act = p.activityStep(act, { type: 'content_block_delta', delta: { type: 'thinking_delta', thinking: 'hmm…' } }, 3);
+assert.deepEqual(act, { phase: 'thinking', tool: null, chars: 4, since: 2 });
+act = p.activityStep(act, { type: 'content_block_start', content_block: { type: 'tool_use', name: 'Write' } }, 4);
+act = p.activityStep(act, { type: 'content_block_delta', delta: { type: 'input_json_delta', partial_json: '{"file_' } }, 5);
+act = p.activityStep(act, { type: 'content_block_delta', delta: { type: 'input_json_delta', partial_json: 'path":1}' } }, 6);
+assert.deepEqual(act, { phase: 'writing', tool: 'Write', chars: 15, since: 4 });
+const same = p.activityStep(act, { type: 'content_block_stop' }, 7);
+assert.equal(same, act, 'unrelated events keep the same object');
+act = p.activityStep(act, { type: 'content_block_start', content_block: { type: 'text' } }, 8);
+act = p.activityStep(act, { type: 'content_block_delta', delta: { type: 'text_delta', text: 'Done' } }, 9);
+assert.deepEqual(act, { phase: 'responding', tool: null, chars: 4, since: 8 });
+assert.equal(p.activityStep(act, { type: 'message_start' }, 10).phase, 'waiting');
+
 console.log('selfcheck OK');

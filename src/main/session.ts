@@ -17,7 +17,7 @@ import { isAbsolute, join, relative, resolve } from 'node:path';
 import type { AgentEvent, CommandEntry, FileDiff, ModelOption, SendPromptArgs, SessionSummary, Settings, UsageSnapshot } from '../shared/ipc';
 import { buildEnv, CLAUDE_NOT_FOUND, claudeVersion, findClaude } from './claude';
 import { log } from './log';
-import { chainFromTranscript, commandsFromSdk, modelsFromSdk, contextFromApi, diffStats, fileKind, historyFromMessages, INTERRUPTED, retryEvent, sessionsFromSdk, parseExitCode, unavailableUsage, unifiedDiff, usageFromApi, usageFromRateLimit } from './pure';
+import { activityStep, type Activity, chainFromTranscript, commandsFromSdk, modelsFromSdk, contextFromApi, diffStats, fileKind, historyFromMessages, INTERRUPTED, retryEvent, sessionsFromSdk, parseExitCode, unavailableUsage, unifiedDiff, usageFromApi, usageFromRateLimit } from './pure';
 
 const FILE_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
 /** Shell tools shown in the command log (Claude Code on Windows often uses PowerShell instead of Bash). */
@@ -26,6 +26,7 @@ const DENY_MESSAGE = 'Denied by user in Archangel';
 // shortcut: command output is capped per stream to keep IPC light; raise if users need full logs.
 const OUT_CAP = 200_000;
 
+const waitingNow = (): Activity => ({ phase: 'waiting', tool: null, chars: 0, since: Date.now() });
 const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const cap = (s: unknown) => (typeof s === 'string' ? (s.length > OUT_CAP ? s.slice(0, OUT_CAP) + '\n…[truncated]' : s) : '');
 const key = (p: string) => (process.platform === 'win32' ? resolve(p).toLowerCase() : resolve(p));
@@ -120,6 +121,8 @@ export class Session {
 
   private save: (patch: Partial<Settings>) => void;
   private models: ModelOption[] = [];
+  private activity: Activity | null = null;
+  private activityAt = 0;
 
   constructor(emit: (e: AgentEvent) => void, settings: () => Settings, save: (patch: Partial<Settings>) => void = () => {}) {
     this.emit = emit;
@@ -143,6 +146,7 @@ export class Session {
     this.running = true;
     this.emit({ type: 'user_message', id: randomUUID(), text: prompt });
     this.emit({ type: 'state', state: 'running' });
+    this.setActivity(waitingNow());
     this.live!.inbox.push({ type: 'user', message: { role: 'user', content: prompt }, parent_tool_use_id: null });
   }
 
@@ -196,6 +200,19 @@ export class Session {
     if (this.settings().lastProjectDir !== cwd) this.save({ lastProjectDir: cwd });
   }
 
+  /** Emits 'activity' on every phase/tool change, otherwise at most every 250 ms; only while a turn runs. */
+  private setActivity(next: Activity | null) {
+    const prev = this.activity;
+    if (!this.running || !next) { this.activity = null; return; }
+    if (next === prev) return;
+    this.activity = next;
+    const now = Date.now();
+    if (prev && prev.phase === next.phase && prev.tool === next.tool && now - this.activityAt < 250) return;
+    // shortcut: no trailing emit, so the last <250 ms of char growth may not be shown before the next event.
+    this.activityAt = now;
+    this.emit({ type: 'activity', ...next });
+  }
+
   private emitSession(live: Live) {
     this.emit({ type: 'session', sessionId: live.sessionId, model: live.model, cwd: live.cwd, claudePath: live.claudePath, claudeVersion: live.version });
   }
@@ -207,6 +224,7 @@ export class Session {
     if (live) { live.inbox.end(); live.q.close(); }
     this.clearRetry();
     this.running = false;
+    this.activity = null;
     this.interrupted = false;
     this.initSeen = false;
     this.commands.clear();
@@ -339,6 +357,7 @@ export class Session {
         const tail = this.stderrTail.trim();
         this.live = null;
         this.running = false;
+        this.activity = null;
         this.initSeen = false;
         for (const f of [...this.pending.values()]) f(false, false);
         this.clearRetry();
@@ -377,6 +396,7 @@ export class Session {
         this.clearRetry();
         if (m.parent_tool_use_id) break; // subagent internals are not streamed into the chat
         const ev = m.event;
+        this.setActivity(activityStep(this.activity, ev));
         if (ev.type === 'message_start') this.streamMsgId = ev.message.id;
         else if (ev.type === 'content_block_delta' && ev.delta.type === 'text_delta') {
           this.emit({ type: 'text_delta', messageId: this.streamMsgId, text: ev.delta.text });
@@ -404,6 +424,7 @@ export class Session {
       case 'user': {
         const content = m.message.content;
         if (!Array.isArray(content)) break;
+        if (!m.parent_tool_use_id && content.some((b: any) => b?.type === 'tool_result')) this.setActivity(waitingNow());
         for (const b of content as any[]) {
           if (b?.type !== 'tool_result') continue;
           const text = typeof b.content === 'string'
@@ -417,6 +438,7 @@ export class Session {
       case 'result': {
         this.clearRetry();
         this.running = false;
+        this.activity = null;
         const ok = m.subtype === 'success' && !m.is_error;
         const text = this.interrupted && !ok ? INTERRUPTED : m.subtype === 'success' ? m.result : m.errors?.join('\n') || m.subtype;
         this.interrupted = false;

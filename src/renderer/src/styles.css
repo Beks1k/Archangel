@@ -594,3 +594,8 @@ select.text-input { cursor: pointer; }
 select.text-input option { background: var(--panel-solid); color: var(--text); }
 .resumed.compact { color: var(--azure); text-shadow: none; }
 select#model { width: min(440px, 100%); }
+.chat-status { flex-wrap: wrap; font-style: normal; }
+.chat-status .act-label { font-style: italic; color: var(--text); }
+.chat-status .act-clock { font-variant-numeric: tabular-nums; color: var(--gold-hi); font-weight: 600; }
+.chat-status .act-turn { font-variant-numeric: tabular-nums; color: var(--text-3); }
+.chat-status .act-hint { margin-left: auto; color: var(--rose); font-size: 11.5px; opacity: 0.85; }

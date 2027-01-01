@@ -161,6 +161,13 @@ export type AgentEvent =
   /** Transient API retry notice (system api_retry). Main sends retry_cleared on the next streamed output, result, stop or error. */
   | { type: 'retry'; attempt: number; maxRetries: number; delayMs: number; error: string; status: number | null }
   | { type: 'retry_cleared' }
+  /**
+   * Live progress while a turn runs, so long silent phases don't look frozen. Throttled (at most ~4/s).
+   * waiting: request sent, no stream yet; thinking: extended thinking; writing: streaming a tool call's input
+   * (e.g. a big Write) — tool = tool name, chars = input size so far; responding: streaming text.
+   * Cleared by 'result', 'error' or state 'idle'.
+   */
+  | { type: 'activity'; phase: 'waiting' | 'thinking' | 'writing' | 'responding'; tool: string | null; chars: number; since: number }
   /** Echo of the user's prompt as accepted. */
   | { type: 'user_message'; id: string; text: string }
   /** Streaming text for an assistant message; append in order. */

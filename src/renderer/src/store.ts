@@ -2,6 +2,7 @@ import type { AgentEvent, ChangedFile, CommandEntry, ContextSnapshot, ModelOptio
 
 export type SessionInfo = Extract<AgentEvent, { type: 'session' }>;
 export type RetryInfo = Extract<AgentEvent, { type: 'retry' }>;
+export type ActivityInfo = Extract<AgentEvent, { type: 'activity' }>;
 
 export type ChatItem =
   | { kind: 'user'; id: string; text: string }
@@ -25,9 +26,12 @@ export interface AppState {
   context: ContextSnapshot | null;
   slash: SlashCommandInfo[];
   models: { models: ModelOption[]; current: string } | null;
+  activity: ActivityInfo | null;
+  /** ms epoch when the current turn left idle; null while idle. */
+  turnStart: number | null;
 }
 
-export const initialState: AppState = { items: [], commands: [], files: [], permissions: [], usage: null, session: null, state: 'idle', retry: null, context: null, slash: [], models: null };
+export const initialState: AppState = { items: [], commands: [], files: [], permissions: [], usage: null, session: null, state: 'idle', retry: null, context: null, slash: [], models: null, activity: null, turnStart: null };
 
 export type Action = AgentEvent | { type: 'local_error'; message: string } | { type: 'perm_answered'; id: string };
 
@@ -42,7 +46,11 @@ export function reducer(s: AppState, e: Action): AppState {
     case 'session':
       return { ...s, session: e };
     case 'state':
-      return { ...s, state: e.state };
+      return e.state === 'idle'
+        ? { ...s, state: e.state, activity: null, turnStart: null }
+        : { ...s, state: e.state, turnStart: s.turnStart ?? Date.now() };
+    case 'activity':
+      return { ...s, activity: e };
     case 'retry':
       return { ...s, retry: e };
     case 'retry_cleared':
@@ -84,10 +92,10 @@ export function reducer(s: AppState, e: Action): AppState {
     case 'usage':
       return { ...s, usage: e.usage };
     case 'result':
-      return { ...s, retry: null, items: [...s.items, { kind: 'result', id: `r${++seq}`, ok: e.ok, text: e.text, costUsd: e.costUsd, durationMs: e.durationMs }] };
+      return { ...s, retry: null, activity: null, items: [...s.items, { kind: 'result', id: `r${++seq}`, ok: e.ok, text: e.text, costUsd: e.costUsd, durationMs: e.durationMs }] };
     case 'error':
     case 'local_error':
-      return { ...s, retry: e.type === 'error' ? null : s.retry, items: [...s.items, { kind: 'error', id: `e${++seq}`, message: e.message }] };
+      return { ...s, retry: e.type === 'error' ? null : s.retry, activity: e.type === 'error' ? null : s.activity, items: [...s.items, { kind: 'error', id: `e${++seq}`, message: e.message }] };
     case 'history': {
       const past: ChatItem[] = e.items.map((h) =>
         h.kind === 'assistant' ? { ...h, final: true }

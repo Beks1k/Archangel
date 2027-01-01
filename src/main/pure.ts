@@ -260,3 +260,34 @@ export const modelsFromSdk = (list: any[]): ModelOption[] =>
     displayName: String(m.displayName ?? m.value),
     description: String(m.description ?? ''),
   }));
+
+// ---------- live activity ----------
+
+export type Activity = { phase: 'waiting' | 'thinking' | 'writing' | 'responding'; tool: string | null; chars: number; since: number };
+
+/** Next activity for one streaming event (main thread); a new phase or tool resets chars and since. */
+export function activityStep(prev: Activity | null, ev: any, now = Date.now()): Activity | null {
+  const to = (phase: Activity['phase'], tool: string | null = null): Activity =>
+    prev && prev.phase === phase && prev.tool === tool ? prev : { phase, tool, chars: 0, since: now };
+  const add = (a: Activity, n: number): Activity => ({ ...a, chars: a.chars + n });
+  switch (ev?.type) {
+    case 'message_start':
+      return to('waiting');
+    case 'content_block_start': {
+      const b = ev.content_block;
+      if (b?.type === 'thinking' || b?.type === 'redacted_thinking') return { phase: 'thinking', tool: null, chars: 0, since: now };
+      if (b?.type === 'tool_use' || b?.type === 'server_tool_use') return { phase: 'writing', tool: String(b.name ?? ''), chars: 0, since: now };
+      if (b?.type === 'text') return { phase: 'responding', tool: null, chars: 0, since: now };
+      return prev;
+    }
+    case 'content_block_delta': {
+      const d = ev.delta;
+      if (d?.type === 'thinking_delta') return add(to('thinking'), String(d.thinking ?? '').length);
+      if (d?.type === 'input_json_delta') return add(prev?.phase === 'writing' ? prev : to('writing', prev?.tool ?? null), String(d.partial_json ?? '').length);
+      if (d?.type === 'text_delta') return add(to('responding'), String(d.text ?? '').length);
+      return prev;
+    }
+    default:
+      return prev;
+  }
+}

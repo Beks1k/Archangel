@@ -64,7 +64,10 @@ if (!window.archangel) {
         }
       : { available: false, fiveHour: null, weekly: null, source: null, updatedAt: null, reason: 'not a claude.ai subscription (mock)' };
 
+  const act = (phase: 'waiting' | 'thinking' | 'writing' | 'responding', tool: string | null = null, chars = 0, since = Date.now()) =>
+    emit({ type: 'activity', phase, tool, chars, since });
   async function stream(messageId: string, text: string) {
+    act('responding');
     for (const chunk of text.match(/.{1,6}/gs) ?? []) {
       if (!running) return;
       emit({ type: 'text_delta', messageId, text: chunk });
@@ -87,6 +90,15 @@ if (!window.archangel) {
     if (!saved.some((x) => x.sessionId === liveId)) saved.unshift({ sessionId: liveId!, title: prompt, lastModified: Date.now(), cwd });
     emit({ type: 'state', state: 'running' });
     emit({ type: 'user_message', id: `u${n}`, text: prompt });
+    act('waiting');
+    await wait(2200);
+    act('thinking');
+    await wait(prompt.includes('slow') ? 300 : 2500);
+    if (prompt.includes('slow')) {
+      // A long silent Write, like the real bug: phase started 70 s ago so the Stop hint shows.
+      const since = Date.now() - 70000;
+      for (let c = 20000; c < 60000 && running; c += 2600) { act('writing', 'Write', c, since); await wait(250); }
+    }
     if (prompt.startsWith('/')) {
       await wait(500);
       emit({ type: 'command_output', id: `o${n}`, text: prompt.startsWith('/context') ? `Context Usage\nclaude-opus-5-5 · ${Math.round(ctxUsed / 1000)}k/200k tokens (${((ctxUsed / 200000) * 100).toFixed(1)}%)` : `Ran ${prompt.split(' ')[0]} (mock)` });
@@ -96,6 +108,8 @@ if (!window.archangel) {
       return;
     }
     await stream(`a${n}`, "I'll look at the project first, then fix the greeting.\n\nRunning the **tests** to see what fails:");
+    act('waiting');
+    await wait(1200);
     const t1 = `bash${n}a`;
     emit({ type: 'tool_use', messageId: `a${n}`, toolUseId: t1, name: 'Bash', input: { command: 'npm test -- --reporter=dot', description: 'Run the test suite' } });
     emit({ type: 'command', entry: { id: t1, command: 'npm test -- --reporter=dot', description: 'Run the test suite', startedAt: Date.now(), status: 'running', stdout: '', stderr: '', exitCode: null } });

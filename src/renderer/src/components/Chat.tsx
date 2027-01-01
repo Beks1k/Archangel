@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ContextSnapshot, ModelOption, SessionState, SlashCommandInfo } from '../../../shared/ipc';
-import { useT } from '../i18n';
-import type { ChatItem, RetryInfo } from '../store';
+import { clock, useT } from '../i18n';
+import type { ActivityInfo, ChatItem, RetryInfo } from '../store';
 import { Markdown } from './Markdown';
 import { Emblem } from './Emblem';
 
@@ -123,6 +123,32 @@ function ContextMeter({ ctx }: { ctx: ContextSnapshot | null }) {
   );
 }
 
+/** Live "what is Claude doing" line; ticks every second so long silent phases never look frozen. */
+function ActivityLine({ activity, turnStart, state }: { activity: ActivityInfo | null; turnStart: number | null; state: SessionState }) {
+  const { t, lang } = useT();
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    const h = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(h);
+  }, []);
+  const start = turnStart ?? now;
+  const phaseStart = activity?.since ?? start;
+  const label = !activity
+    ? t(state === 'starting' ? 'startingLine' : 'actWorking')
+    : activity.phase === 'writing'
+      ? t('actWriting', { tool: activity.tool ?? '', size: t('sizeKB', { n: (activity.chars / 1024).toLocaleString(lang, { maximumFractionDigits: 1, minimumFractionDigits: 1 }) }) })
+      : t(({ waiting: 'actWaiting', thinking: 'actThinking', responding: 'actResponding' } as const)[activity.phase]);
+  const inPhase = now - phaseStart;
+  return (
+    <>
+      <span className="act-label">{label}</span>
+      <span className="act-clock">{clock(t, inPhase)}</span>
+      {activity && <span className="act-turn">· {t('actTurn', { t: clock(t, now - start) })}</span>}
+      {inPhase >= 60000 && <span className="act-hint">{t('actStopHint')}</span>}
+    </>
+  );
+}
+
 type Models = { models: ModelOption[]; current: string } | null;
 
 /** Label for a model value: the reported displayName, else the raw id. */
@@ -189,8 +215,10 @@ export function matchSlash(draft: string, list: SlashCommandInfo[]): SlashComman
 }
 
 export function Chat({
-  items, state, retry, cwd, onPickFolder, onNewChat, onSend, onStop, context, slash, models, sessionModel, onSetModel,
+  activity, turnStart, items, state, retry, cwd, onPickFolder, onNewChat, onSend, onStop, context, slash, models, sessionModel, onSetModel,
 }: {
+  activity: ActivityInfo | null;
+  turnStart: number | null;
   models: Models;
   sessionModel: string | null;
   onSetModel: (v: string) => void;
@@ -240,8 +268,8 @@ export function Chat({
       <div className="chat-scroll scroll" ref={ref} onScroll={onScroll} aria-live="polite" aria-relevant="additions">
         {items.length === 0 ? <p className="empty">{t('chatEmpty')}</p> : items.map((it) => <Item key={`${it.kind}-${it.id}`} item={it} />)}
       </div>
-      {(retry || state === 'starting') && (
-        <div className="chat-status" role="status">
+      {(retry || busy) && (
+        <div className="chat-status" role="status" aria-live="off">
           <span className="spinner" aria-hidden="true" />
           {retry
             ? t('retryLine', {
@@ -250,7 +278,7 @@ export function Chat({
                 attempt: retry.attempt,
                 max: retry.maxRetries,
               })
-            : t('startingLine')}
+            : <ActivityLine activity={activity} turnStart={turnStart} state={state} />}
         </div>
       )}
       <form className="composer" onSubmit={(e) => { e.preventDefault(); void send(); }}>

@@ -13,6 +13,7 @@ import { DiffView, FilesPanel } from './components/Files';
 import { PermissionDialog } from './components/PermissionDialog';
 import { SettingsTab } from './components/SettingsTab';
 
+const PILL = { waiting: 'pillWaiting', thinking: 'pillThinking', writing: 'pillWriting', responding: 'pillResponding' } as const;
 const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 export function App({ initial }: { initial: Settings }) {
@@ -152,7 +153,7 @@ export function App({ initial }: { initial: Settings }) {
           </nav>
           <div className="topbar-status">
             <span className={`state-dot ${s.state}`} aria-hidden="true" />
-            <span>{t(s.state === 'idle' ? 'stateIdle' : s.state === 'starting' ? 'stateStarting' : 'stateRunning')}</span>
+            <span>{t(s.state === 'idle' ? 'stateIdle' : s.activity ? PILL[s.activity.phase] : s.state === 'starting' ? 'stateStarting' : 'stateRunning')}</span>
           </div>
           <div className={"brand" + (s.state !== "idle" ? " active" : "")} aria-label="Archangel">
             <span className="brand-emblem" ref={logoEmblem}><Emblem size={34} /></span>
@@ -170,7 +171,7 @@ export function App({ initial }: { initial: Settings }) {
               <Panel id="center" defaultSize="55" minSize={340} className="panel-wrap">
                 <Group orientation="vertical" className="group" defaultLayout={v.defaultLayout} onLayoutChanged={v.onLayoutChanged}>
                   <Panel id="chat" defaultSize="64" minSize={180} className="panel-wrap">
-                    <Chat models={s.models} sessionModel={s.session?.model ?? null} onSetModel={changeModel} context={s.context} slash={s.slash} items={s.items} state={s.state} retry={s.retry} cwd={cwd} onPickFolder={pickFolder} onNewChat={newChat} onSend={send} onStop={() => void window.archangel.stop()} />
+                    <Chat activity={s.activity} turnStart={s.turnStart} models={s.models} sessionModel={s.session?.model ?? null} onSetModel={changeModel} context={s.context} slash={s.slash} items={s.items} state={s.state} retry={s.retry} cwd={cwd} onPickFolder={pickFolder} onNewChat={newChat} onSend={send} onStop={() => void window.archangel.stop()} />
                   </Panel>
                   <Separator className="sep h" />
                   <Panel id="log" defaultSize="36" minSize={90} className="panel-wrap">
