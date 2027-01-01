@@ -10,7 +10,7 @@ See what Claude is doing, what it changed, and how much of your limit is left.</
 <p align="center">
   <a href="https://github.com/Beks1k/Archangel/releases/latest"><b>Download the latest installer</b></a>
   ·
-  <a href="showcase/">Showcase site</a>
+  <a href="https://beks1k.github.io/Archangel/">Showcase site</a>
 </p>
 
 ![Archangel main window: usage limits, chat, command log and changed files](showcase/assets/main-night.png)
@@ -88,7 +88,7 @@ tagged `v<version>-build.<run number>`.
 | `src/main/` | Electron main: Claude Code session, command and file tracking, usage, settings, notifications |
 | `src/preload/` | Exposes the contract to the UI as `window.archangel` |
 | `src/renderer/` | React UI: intro, chat, panels, settings, EN/RU strings |
-| `showcase/` | The static showcase website |
+| `showcase/` | The showcase website, published to GitHub Pages by `.github/workflows/pages.yml` |
 
 ## Disclaimer
 
