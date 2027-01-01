@@ -1,0 +1,185 @@
+// Typed IPC contract between main (backend) and renderer (frontend).
+// Owned by the lead: agents must not edit this file.
+
+export type Language = 'en' | 'ru';
+export type Theme = 'dark' | 'light';
+/** Subset of the SDK's PermissionMode exposed in the UI. */
+export type PermissionMode = 'default' | 'acceptEdits' | 'plan' | 'bypassPermissions';
+export type BuiltinSound = 'chime' | 'harp' | 'bell';
+export type AlertKind = 'taskFinished' | 'permissionNeeded' | 'error';
+
+export interface Settings {
+  language: Language;
+  theme: Theme;
+  skipIntro: boolean;
+  /** Absolute folder path, or null for none. */
+  defaultProjectDir: string | null;
+  /** Model alias or id passed to Claude Code; '' = Claude Code's own default. */
+  model: string;
+  permissionMode: PermissionMode;
+  notifications: Record<AlertKind, boolean>;
+  sound: {
+    enabled: boolean;
+    choice: BuiltinSound | 'custom';
+    /** Absolute path to an .mp3/.wav, used when choice === 'custom'. */
+    customPath: string | null;
+    /** 0..1 */
+    volume: number;
+  };
+}
+
+export const DEFAULT_SETTINGS: Settings = {
+  language: 'en',
+  theme: 'dark',
+  skipIntro: false,
+  defaultProjectDir: null,
+  model: '',
+  permissionMode: 'default',
+  notifications: { taskFinished: true, permissionNeeded: true, error: true },
+  sound: { enabled: true, choice: 'chime', customPath: null, volume: 0.6 },
+};
+
+export interface CommandEntry {
+  /** The Bash tool_use id. */
+  id: string;
+  command: string;
+  description: string | null;
+  startedAt: number;
+  status: 'running' | 'done' | 'failed' | 'interrupted' | 'denied';
+  stdout: string;
+  stderr: string;
+  /** 0 on success; parsed from the error on failure; null when unknown. */
+  exitCode: number | null;
+}
+
+export interface ChangedFile {
+  /** Absolute path, the key for getFileDiff. */
+  path: string;
+  /** Path relative to the project folder (or absolute if outside it). */
+  relPath: string;
+  kind: 'created' | 'modified' | 'deleted';
+  additions: number;
+  deletions: number;
+  updatedAt: number;
+}
+
+export interface FileDiff {
+  path: string;
+  /** Content before Claude first touched it this session; null if it did not exist. */
+  before: string | null;
+  /** Current content; null if deleted. */
+  after: string | null;
+  /** Unified diff text (diff package createTwoFilesPatch). */
+  unified: string;
+}
+
+export interface UsageWindow {
+  /** Percent used, 0-100, as reported; null when not reported. */
+  utilization: number | null;
+  /** ISO 8601 reset time; null when not reported. */
+  resetsAt: string | null;
+}
+
+export interface UsageSnapshot {
+  /** false → UI shows "unavailable" for both windows. */
+  available: boolean;
+  fiveHour: UsageWindow | null;
+  weekly: UsageWindow | null;
+  source: 'usage_api' | 'rate_limit_event' | null;
+  /** ms epoch of the last report, null if never. */
+  updatedAt: number | null;
+  /** Short English reason when unavailable (e.g. "not a claude.ai subscription"). */
+  reason: string | null;
+}
+
+export interface PermissionRequest {
+  id: string;
+  toolName: string;
+  input: Record<string, unknown>;
+  /** SDK-provided human text if any (options.title / description / decisionReason). */
+  title: string | null;
+  description: string | null;
+}
+
+export type SessionState = 'idle' | 'starting' | 'running';
+
+/** Events pushed from main to renderer on channel 'agent:event'. */
+export type AgentEvent =
+  | { type: 'session'; sessionId: string; model: string; cwd: string; claudePath: string; claudeVersion: string | null }
+  | { type: 'state'; state: SessionState }
+  /** Echo of the user's prompt as accepted. */
+  | { type: 'user_message'; id: string; text: string }
+  /** Streaming text for an assistant message; append in order. */
+  | { type: 'text_delta'; messageId: string; text: string }
+  /** Complete text of an assistant message; replaces accumulated deltas for messageId. */
+  | { type: 'assistant_text'; messageId: string; text: string }
+  /** Any tool call (shown inline in chat as a compact line). */
+  | { type: 'tool_use'; messageId: string; toolUseId: string; name: string; input: Record<string, unknown> }
+  | { type: 'tool_result'; toolUseId: string; isError: boolean; summary: string }
+  /** Added or updated command-log entry (replace by id). */
+  | { type: 'command'; entry: CommandEntry }
+  /** Added or updated changed file (replace by path). */
+  | { type: 'file_changed'; file: ChangedFile }
+  | { type: 'permission_request'; request: PermissionRequest }
+  /** Request answered or cancelled (e.g. on Stop); close its dialog. */
+  | { type: 'permission_resolved'; id: string }
+  | { type: 'usage'; usage: UsageSnapshot }
+  /** End of one prompt's turn. */
+  | { type: 'result'; ok: boolean; text: string; costUsd: number | null; durationMs: number | null }
+  | { type: 'error'; message: string }
+  /** Renderer plays the configured sound; main already decided the category is enabled. */
+  | { type: 'alert'; kind: AlertKind }
+  /** Full reset after newSession(). */
+  | { type: 'cleared' };
+
+export interface SendPromptArgs {
+  prompt: string;
+  /** Absolute project folder; must exist. */
+  cwd: string;
+}
+
+/** The API exposed on window.archangel by the preload script. */
+export interface ArchangelApi {
+  getSettings(): Promise<Settings>;
+  /** Shallow-merges top-level keys (nested objects replace whole); returns the saved settings. */
+  setSettings(patch: Partial<Settings>): Promise<Settings>;
+  pickFolder(): Promise<string | null>;
+  /** Opens a file dialog filtered to mp3/wav. */
+  pickSoundFile(): Promise<string | null>;
+  /** data: URL of the sound file, or null if unreadable. */
+  readSoundFile(path: string): Promise<string | null>;
+  /** Starts a session in cwd if none, or sends a follow-up. Rejects if a turn is running or cwd differs from the live session's. */
+  sendPrompt(args: SendPromptArgs): Promise<void>;
+  /** Interrupts the running turn; pending permission requests are denied. */
+  stop(): Promise<void>;
+  /** Ends the session; clears chat, commands and changed files (emits 'cleared'). */
+  newSession(): Promise<void>;
+  respondPermission(id: string, decision: 'allow' | 'deny'): Promise<void>;
+  getFileDiff(path: string): Promise<FileDiff | null>;
+  /** Re-queries usage (starts a lightweight control session if none); also emits a 'usage' event. */
+  refreshUsage(): Promise<UsageSnapshot>;
+  /** Subscribes to main events; returns an unsubscribe function. */
+  onEvent(cb: (e: AgentEvent) => void): () => void;
+}
+
+/** ipcRenderer.invoke channel names, one per ArchangelApi method except onEvent. */
+export const IPC = {
+  getSettings: 'settings:get',
+  setSettings: 'settings:set',
+  pickFolder: 'dialog:pickFolder',
+  pickSoundFile: 'dialog:pickSound',
+  readSoundFile: 'sound:read',
+  sendPrompt: 'agent:send',
+  stop: 'agent:stop',
+  newSession: 'agent:new',
+  respondPermission: 'agent:permission',
+  getFileDiff: 'files:diff',
+  refreshUsage: 'usage:refresh',
+  event: 'agent:event',
+} as const;
+
+declare global {
+  interface Window {
+    archangel: ArchangelApi;
+  }
+}
