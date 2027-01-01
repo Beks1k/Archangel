@@ -107,6 +107,9 @@ export type SessionState = 'idle' | 'starting' | 'running';
 export type AgentEvent =
   | { type: 'session'; sessionId: string; model: string; cwd: string; claudePath: string; claudeVersion: string | null }
   | { type: 'state'; state: SessionState }
+  /** Transient API retry notice (system api_retry). Main sends retry_cleared on the next streamed output, result, stop or error. */
+  | { type: 'retry'; attempt: number; maxRetries: number; delayMs: number; error: string; status: number | null }
+  | { type: 'retry_cleared' }
   /** Echo of the user's prompt as accepted. */
   | { type: 'user_message'; id: string; text: string }
   /** Streaming text for an assistant message; append in order. */

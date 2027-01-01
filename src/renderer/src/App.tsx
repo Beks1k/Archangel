@@ -40,6 +40,7 @@ export function App({ initial }: { initial: Settings }) {
     () =>
       window.archangel.onEvent((e) => {
         dispatch(e);
+        if (e.type === 'session') setCwd(e.cwd);
         if (e.type === 'alert' && soundRef.current.enabled) void playSound(soundRef.current);
       }),
     [],
@@ -132,7 +133,7 @@ export function App({ initial }: { initial: Settings }) {
               <Panel id="center" defaultSize="55" minSize={340} className="panel-wrap">
                 <Group orientation="vertical" className="group" defaultLayout={v.defaultLayout} onLayoutChanged={v.onLayoutChanged}>
                   <Panel id="chat" defaultSize="64" minSize={180} className="panel-wrap">
-                    <Chat items={s.items} state={s.state} cwd={cwd} onPickFolder={pickFolder} onNewChat={newChat} onSend={send} onStop={() => void window.archangel.stop()} />
+                    <Chat items={s.items} state={s.state} retry={s.retry} cwd={cwd} onPickFolder={pickFolder} onNewChat={newChat} onSend={send} onStop={() => void window.archangel.stop()} />
                   </Panel>
                   <Separator className="sep h" />
                   <Panel id="log" defaultSize="36" minSize={90} className="panel-wrap">

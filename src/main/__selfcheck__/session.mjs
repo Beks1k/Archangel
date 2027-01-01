@@ -8,7 +8,7 @@ import { join } from 'node:path';
 
 registerHooks({
   resolve(spec, ctx, next) {
-    if (spec === 'electron') return { url: 'data:text/javascript,export const app=undefined;', shortCircuit: true };
+    if (spec === 'electron') return { url: 'data:text/javascript,export const app=undefined,Notification=undefined,BrowserWindow=undefined;', shortCircuit: true };
     try { return next(spec, ctx); } catch (e) { if (spec.startsWith('.')) return next(spec + '.ts', ctx); throw e; }
   },
 });
@@ -20,6 +20,20 @@ const s = new Session((e) => ev.push(e), () => DEFAULT_SETTINGS);
 const dir = mkdtempSync(join(tmpdir(), 'archangel-selfcheck-'));
 const base = { session_id: 'x', transcript_path: '', cwd: dir };
 const last = (type) => ev.filter((e) => e.type === type).at(-1);
+
+// api_retry → retry, cleared once by the next stream output
+s.handle({ type: 'system', subtype: 'api_retry', attempt: 2, max_retries: 10, retry_delay_ms: 1200, error: 'server_error', error_status: 503 });
+assert.deepEqual(ev.at(-1), { type: 'retry', attempt: 2, maxRetries: 10, delayMs: 1200, error: 'server_error', status: 503 });
+s.handle({ type: 'system', subtype: 'api_retry', attempt: 3, max_retries: 10, retry_delay_ms: 2400, error: 'unknown', error_status: null });
+assert.equal(ev.at(-1).status, null);
+s.handle({ type: 'stream_event', parent_tool_use_id: null, event: { type: 'message_start', message: { id: 'm0' } } });
+assert.deepEqual(ev.at(-1), { type: 'retry_cleared' });
+s.handle({ type: 'stream_event', parent_tool_use_id: null, event: { type: 'message_start', message: { id: 'm0' } } });
+assert.equal(ev.filter((e) => e.type === 'retry_cleared').length, 1, 'cleared only once');
+const { alertFor } = await import('../notify.ts');
+assert.equal(alertFor({ type: 'retry', attempt: 1, maxRetries: 1, delayMs: 0, error: 'x', status: null }), null, 'retry never notifies');
+assert.equal(alertFor({ type: 'result', ok: false, text: 'Interrupted by user.', costUsd: 0, durationMs: 0 }), null, 'user stop never notifies');
+assert.equal(alertFor({ type: 'result', ok: false, text: 'boom', costUsd: 0, durationMs: 0 }), 'error');
 
 // streaming + assistant text
 s.handle({ type: 'stream_event', parent_tool_use_id: null, event: { type: 'message_start', message: { id: 'm1' } } });

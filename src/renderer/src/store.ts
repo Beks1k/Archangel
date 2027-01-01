@@ -1,6 +1,7 @@
 import type { AgentEvent, ChangedFile, CommandEntry, PermissionRequest, SessionState, UsageSnapshot } from '../../shared/ipc';
 
 export type SessionInfo = Extract<AgentEvent, { type: 'session' }>;
+export type RetryInfo = Extract<AgentEvent, { type: 'retry' }>;
 
 export type ChatItem =
   | { kind: 'user'; id: string; text: string }
@@ -17,9 +18,10 @@ export interface AppState {
   usage: UsageSnapshot | null;
   session: SessionInfo | null;
   state: SessionState;
+  retry: RetryInfo | null;
 }
 
-export const initialState: AppState = { items: [], commands: [], files: [], permissions: [], usage: null, session: null, state: 'idle' };
+export const initialState: AppState = { items: [], commands: [], files: [], permissions: [], usage: null, session: null, state: 'idle', retry: null };
 
 export type Action = AgentEvent | { type: 'local_error'; message: string } | { type: 'perm_answered'; id: string };
 
@@ -35,6 +37,10 @@ export function reducer(s: AppState, e: Action): AppState {
       return { ...s, session: e };
     case 'state':
       return { ...s, state: e.state };
+    case 'retry':
+      return { ...s, retry: e };
+    case 'retry_cleared':
+      return { ...s, retry: null };
     case 'user_message':
       return { ...s, items: [...s.items, { kind: 'user', id: e.id, text: e.text }] };
     case 'text_delta': {
@@ -72,10 +78,10 @@ export function reducer(s: AppState, e: Action): AppState {
     case 'usage':
       return { ...s, usage: e.usage };
     case 'result':
-      return { ...s, items: [...s.items, { kind: 'result', id: `r${++seq}`, ok: e.ok, text: e.text, costUsd: e.costUsd, durationMs: e.durationMs }] };
+      return { ...s, retry: null, items: [...s.items, { kind: 'result', id: `r${++seq}`, ok: e.ok, text: e.text, costUsd: e.costUsd, durationMs: e.durationMs }] };
     case 'error':
     case 'local_error':
-      return { ...s, items: [...s.items, { kind: 'error', id: `e${++seq}`, message: e.message }] };
+      return { ...s, retry: e.type === 'error' ? null : s.retry, items: [...s.items, { kind: 'error', id: `e${++seq}`, message: e.message }] };
     case 'cleared':
       return { ...initialState, usage: s.usage };
     case 'alert':

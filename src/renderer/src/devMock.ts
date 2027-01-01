@@ -39,6 +39,9 @@ if (!window.archangel) {
     if (!session) {
       emit({ type: 'state', state: 'starting' });
       await wait(400);
+      emit({ type: 'retry', attempt: 3, maxRetries: 10, delayMs: 4200, error: 'overloaded', status: 503 });
+      await wait(1500);
+      emit({ type: 'retry_cleared' });
       session = true;
       emit({ type: 'session', sessionId: 'mock-session', model: settings.model || 'claude-opus-5-5', cwd, claudePath: 'C:\\Users\\dev\\.local\\bin\\claude.exe', claudeVersion: '3.1.4 (Claude Code)' });
     }

@@ -100,7 +100,7 @@ export function SettingsTab({ settings, update, saveError }: { settings: Setting
           {s.sound.choice === 'custom' || s.sound.customPath ? (
             <div className="row">
               <span className="row-label">{t('soundCustom')}</span>
-              <span className="mono small path" title={s.sound.customPath ?? undefined}>{fileName ?? t('soundNoFile')}</span>
+              <span className={`${fileName ? 'mono ' : 'muted '}small path`} title={s.sound.customPath ?? undefined}>{fileName ?? t('soundNoFile')}</span>
               <button className="btn ghost" onClick={pickSound}>{t('soundPick')}</button>
             </div>
           ) : null}
@@ -116,7 +116,7 @@ export function SettingsTab({ settings, update, saveError }: { settings: Setting
         <Section title={t('secClaude')}>
           <div className="row">
             <span className="row-label">{t('defaultFolder')}</span>
-            <span className="mono small path" title={s.defaultProjectDir ?? undefined}>{s.defaultProjectDir ?? t('folderNone')}</span>
+            <span className={`${s.defaultProjectDir ? 'mono ' : 'muted '}small path`} title={s.defaultProjectDir ?? undefined}>{s.defaultProjectDir ?? t('folderNone')}</span>
             <button className="btn ghost" onClick={async () => { const p = await window.archangel.pickFolder(); if (p) update({ defaultProjectDir: p }); }}>{t('folderChoose')}</button>
             {s.defaultProjectDir && <button className="btn ghost" onClick={() => update({ defaultProjectDir: null })}>{t('clear')}</button>}
           </div>

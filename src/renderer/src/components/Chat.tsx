@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { SessionState } from '../../../shared/ipc';
 import { useT } from '../i18n';
-import type { ChatItem } from '../store';
+import type { ChatItem, RetryInfo } from '../store';
 import { Markdown } from './Markdown';
 
 /** Short human summary of a tool input for the compact tool line. */
@@ -74,9 +74,10 @@ function Item({ item }: { item: ChatItem }) {
 }
 
 export function Chat({
-  items, state, cwd, onPickFolder, onNewChat, onSend, onStop,
+  items, state, retry, cwd, onPickFolder, onNewChat, onSend, onStop,
 }: {
   items: ChatItem[];
+  retry: RetryInfo | null;
   state: SessionState;
   cwd: string | null;
   onPickFolder: () => void;
@@ -102,13 +103,26 @@ export function Chat({
         <h2 id="chat-h">{t('chatTitle')}</h2>
         <button className="folder" onClick={onPickFolder} title={cwd ?? undefined} aria-label={`${t('folderLabel')}: ${cwd ?? t('folderNone')}. ${t('folderChoose')}`}>
           <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M1.5 4.5v8h13v-7h-6l-1.5-1.5h-5.5z" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" /></svg>
-          <span className="folder-path">{cwd ?? t('folderNone')}</span>
+          <span className={cwd ? 'folder-path' : 'folder-path none'}>{cwd ?? t('folderNone')}</span>
         </button>
         <button className="btn ghost" onClick={onNewChat}>{t('newChat')}</button>
       </header>
       <div className="chat-scroll scroll" ref={ref} onScroll={onScroll} aria-live="polite" aria-relevant="additions">
         {items.length === 0 ? <p className="empty">{t('chatEmpty')}</p> : items.map((it) => <Item key={`${it.kind}-${it.id}`} item={it} />)}
       </div>
+      {(retry || state === 'starting') && (
+        <div className="chat-status" role="status">
+          <span className="spinner" aria-hidden="true" />
+          {retry
+            ? t('retryLine', {
+                detail: [retry.error, retry.status].filter((x) => x != null && x !== '').join(', '),
+                s: Math.max(0, Math.round(retry.delayMs / 1000)),
+                attempt: retry.attempt,
+                max: retry.maxRetries,
+              })
+            : t('startingLine')}
+        </div>
+      )}
       <form className="composer" onSubmit={(e) => { e.preventDefault(); void send(); }}>
         <textarea
           value={draft}

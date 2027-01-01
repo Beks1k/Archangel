@@ -20,6 +20,9 @@ const en = {
   usageSourceApi: 'from Claude Code usage report',
   usageSourceEvent: 'from rate-limit event',
   usageNever: 'Not reported yet',
+  reasonNoSub: 'not a claude.ai subscription',
+  reasonNoPlanLimits: 'plan rate limits not reported',
+  reasonNotYet: 'not reported yet',
   relIn: 'in {d}',
   relAgo: '{d} ago',
   relNow: 'now',
@@ -61,6 +64,8 @@ const en = {
   turnFailed: 'Turn failed',
   errorLabel: 'Error',
   sendFailed: 'Could not send: {msg}',
+  retryLine: 'API error ({detail}). Retrying in {s} s, attempt {attempt} of {max}…',
+  startingLine: 'Starting Claude Code…',
 
   // permissions
   permTitle: 'Claude wants to use {tool}',
@@ -165,6 +170,9 @@ const ru: Dict = {
   usageSourceApi: 'из отчёта Claude Code',
   usageSourceEvent: 'из события лимита',
   usageNever: 'Данных пока нет',
+  reasonNoSub: 'не подписка claude.ai',
+  reasonNoPlanLimits: 'лимиты тарифа не сообщаются',
+  reasonNotYet: 'данных пока нет',
   relIn: 'через {d}',
   relAgo: '{d} назад',
   relNow: 'сейчас',
@@ -205,6 +213,8 @@ const ru: Dict = {
   turnFailed: 'Ход завершился ошибкой',
   errorLabel: 'Ошибка',
   sendFailed: 'Не удалось отправить: {msg}',
+  retryLine: 'Ошибка API ({detail}). Повтор через {s} с, попытка {attempt} из {max}…',
+  startingLine: 'Запуск Claude Code…',
 
   permTitle: 'Claude хочет использовать {tool}',
   permQueued: 'ещё ожидают: {n}',

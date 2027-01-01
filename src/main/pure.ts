@@ -113,3 +113,13 @@ export function childEnv(env: Record<string, string | undefined>): Record<string
   if (env.CLAUDECODE !== '1') return { ...env };
   return Object.fromEntries(Object.entries(env).filter(([k]) => !STRIP.has(k) && !k.startsWith('CLAUDE_CODE_')));
 }
+
+/** Maps a system/api_retry SDK message to the 'retry' event. */
+export const retryEvent = (m: any) => ({
+  type: 'retry' as const,
+  attempt: Number(m?.attempt) || 0,
+  maxRetries: Number(m?.max_retries) || 0,
+  delayMs: Number(m?.retry_delay_ms) || 0,
+  error: String(m?.error ?? 'unknown'),
+  status: typeof m?.error_status === 'number' ? m.error_status : null,
+});

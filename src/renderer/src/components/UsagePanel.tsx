@@ -67,6 +67,13 @@ function WindowMeter({ label, w, unavailable, now }: { label: string; w: UsageWi
   );
 }
 
+// Known English reasons from main (src/main/pure.ts, session.ts); anything else is shown raw.
+const REASON_KEY: Record<string, Key> = {
+  'not a claude.ai subscription': 'reasonNoSub',
+  'plan rate limits not reported': 'reasonNoPlanLimits',
+  'not reported yet': 'reasonNotYet',
+};
+
 const STATE_KEY: Record<SessionState, Key> = { idle: 'stateIdle', starting: 'stateStarting', running: 'stateRunning' };
 
 export function UsagePanel({
@@ -97,7 +104,7 @@ export function UsagePanel({
           {busy ? t('usageRefreshing') : usage?.updatedAt
             ? <>{t('usageUpdated', { time: new Date(usage.updatedAt).toLocaleTimeString(lang, { hour: '2-digit', minute: '2-digit' }) })}{usage.source && <>, {t(usage.source === 'usage_api' ? 'usageSourceApi' : 'usageSourceEvent')}</>}</>
             : t('usageNever')}
-          {unavailable && usage?.reason && <span className="reason">{usage.reason}</span>}
+          {unavailable && usage?.reason && <span className="reason">{REASON_KEY[usage.reason] ? t(REASON_KEY[usage.reason]) : usage.reason}</span>}
         </p>
 
         <div className="rule" aria-hidden="true"><span /></div>

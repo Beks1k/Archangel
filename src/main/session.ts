@@ -15,7 +15,7 @@ import { isAbsolute, relative, resolve } from 'node:path';
 import type { AgentEvent, CommandEntry, FileDiff, SendPromptArgs, Settings, UsageSnapshot } from '../shared/ipc';
 import { buildEnv, CLAUDE_NOT_FOUND, claudeVersion, findClaude } from './claude';
 import { log } from './log';
-import { diffStats, fileKind, INTERRUPTED, parseExitCode, unavailableUsage, unifiedDiff, usageFromApi, usageFromRateLimit } from './pure';
+import { diffStats, fileKind, INTERRUPTED, retryEvent, parseExitCode, unavailableUsage, unifiedDiff, usageFromApi, usageFromRateLimit } from './pure';
 
 const FILE_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
 const DENY_MESSAGE = 'Denied by user in Archangel';
@@ -73,6 +73,7 @@ export class Session {
   private emit: (e: AgentEvent) => void;
   private settings: () => Settings;
   private interrupted = false;
+  private retryShown = false;
 
   constructor(emit: (e: AgentEvent) => void, settings: () => Settings) {
     this.emit = emit;
@@ -101,6 +102,7 @@ export class Session {
     const live = this.live;
     if (!live) return;
     this.interrupted = this.running;
+    this.clearRetry();
     for (const f of [...this.pending.values()]) f(false, false);
     for (const e of this.commands.values()) if (e.status === 'running') this.setCmd(e.id, undefined, { status: 'interrupted' });
     await live.q.interrupt().catch((e) => log('interrupt failed', msg(e)));
@@ -111,6 +113,7 @@ export class Session {
     this.live = null;
     for (const f of [...this.pending.values()]) f(false, false);
     if (live) { live.inbox.end(); live.q.close(); }
+    this.clearRetry();
     this.running = false;
     this.interrupted = false;
     this.initSeen = false;
@@ -204,6 +207,7 @@ export class Session {
         this.running = false;
         this.initSeen = false;
         for (const f of [...this.pending.values()]) f(false, false);
+        this.clearRetry();
         // The SDK's own error usually quotes stderr already; add our tail only when it does not.
         this.emit({ type: 'error', message: failure + (tail && !/stderr/i.test(failure ?? '') ? `\n${tail}` : '') });
         this.emit({ type: 'state', state: 'idle' });
@@ -215,7 +219,10 @@ export class Session {
     if (m.type !== 'stream_event') log('[sdk]', m.type, 'subtype' in m ? m.subtype : '');
     switch (m.type) {
       case 'system':
-        if (m.subtype === 'init') {
+        if (m.subtype === 'api_retry') {
+          this.retryShown = true;
+          this.emit(retryEvent(m));
+        } else if (m.subtype === 'init') {
           const first = !this.initSeen;
           this.initSeen = true;
           void (async () => {
@@ -226,6 +233,7 @@ export class Session {
         }
         break;
       case 'stream_event': {
+        this.clearRetry();
         if (m.parent_tool_use_id) break; // subagent internals are not streamed into the chat
         const ev = m.event;
         if (ev.type === 'message_start') this.streamMsgId = ev.message.id;
@@ -235,6 +243,7 @@ export class Session {
         break;
       }
       case 'assistant': {
+        this.clearRetry();
         const id = m.message.id;
         for (const b of m.message.content) {
           if (b.type === 'text' && !m.parent_tool_use_id) {
@@ -265,6 +274,7 @@ export class Session {
         break;
       }
       case 'result': {
+        this.clearRetry();
         this.running = false;
         const ok = m.subtype === 'success' && !m.is_error;
         const text = this.interrupted && !ok ? INTERRUPTED : m.subtype === 'success' ? m.result : m.errors?.join('\n') || m.subtype;
@@ -280,6 +290,12 @@ export class Session {
         break;
       }
     }
+  }
+
+  private clearRetry() {
+    if (!this.retryShown) return;
+    this.retryShown = false;
+    this.emit({ type: 'retry_cleared' });
   }
 
   // ---------- permissions ----------
