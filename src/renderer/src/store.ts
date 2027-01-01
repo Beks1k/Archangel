@@ -1,4 +1,4 @@
-import type { AgentEvent, ChangedFile, CommandEntry, PermissionRequest, SessionState, UsageSnapshot } from '../../shared/ipc';
+import type { AgentEvent, ChangedFile, CommandEntry, ContextSnapshot, PermissionRequest, SessionState, SlashCommandInfo, UsageSnapshot } from '../../shared/ipc';
 
 export type SessionInfo = Extract<AgentEvent, { type: 'session' }>;
 export type RetryInfo = Extract<AgentEvent, { type: 'retry' }>;
@@ -8,6 +8,8 @@ export type ChatItem =
   | { kind: 'assistant'; id: string; text: string; final: boolean }
   | { kind: 'tool'; id: string; name: string; input: Record<string, unknown>; result: { isError: boolean; summary: string } | null }
   | { kind: 'error'; id: string; message: string }
+  | { kind: 'note'; id: string; text: string }
+  | { kind: 'resumed'; id: string }
   | { kind: 'result'; id: string; ok: boolean; text: string; costUsd: number | null; durationMs: number | null };
 
 export interface AppState {
@@ -19,9 +21,11 @@ export interface AppState {
   session: SessionInfo | null;
   state: SessionState;
   retry: RetryInfo | null;
+  context: ContextSnapshot | null;
+  slash: SlashCommandInfo[];
 }
 
-export const initialState: AppState = { items: [], commands: [], files: [], permissions: [], usage: null, session: null, state: 'idle', retry: null };
+export const initialState: AppState = { items: [], commands: [], files: [], permissions: [], usage: null, session: null, state: 'idle', retry: null, context: null, slash: [] };
 
 export type Action = AgentEvent | { type: 'local_error'; message: string } | { type: 'perm_answered'; id: string };
 
@@ -82,6 +86,19 @@ export function reducer(s: AppState, e: Action): AppState {
     case 'error':
     case 'local_error':
       return { ...s, retry: e.type === 'error' ? null : s.retry, items: [...s.items, { kind: 'error', id: `e${++seq}`, message: e.message }] };
+    case 'history': {
+      const past: ChatItem[] = e.items.map((h) =>
+        h.kind === 'assistant' ? { ...h, final: true }
+        : h.kind === 'tool' ? { kind: 'tool', id: h.id, name: h.name, input: h.input, result: { isError: h.isError, summary: h.summary } }
+        : h);
+      return { ...s, items: [...past, ...(past.length ? [{ kind: 'resumed' as const, id: e.sessionId }] : []), ...s.items] };
+    }
+    case 'context':
+      return { ...s, context: e.context };
+    case 'commands':
+      return { ...s, slash: e.commands };
+    case 'command_output':
+      return { ...s, items: [...s.items, { kind: 'note', id: e.id, text: e.text }] };
     case 'cleared':
       return { ...initialState, usage: s.usage };
     case 'alert':

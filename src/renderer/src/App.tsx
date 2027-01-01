@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { Group, Panel, Separator, useDefaultLayout } from 'react-resizable-panels';
-import type { Settings } from '../../shared/ipc';
+import type { SessionSummary, Settings } from '../../shared/ipc';
 import { I18n, makeT } from './i18n';
 import { initialState, reducer } from './store';
 import { playSound } from './sound';
@@ -23,6 +23,9 @@ export function App({ initial }: { initial: Settings }) {
   const [s, dispatch] = useReducer(reducer, initialState);
   const [cwd, setCwd] = useState<string | null>(initial.defaultProjectDir);
   const [diffPath, setDiffPath] = useState<string | null>(null);
+  const [sessions, setSessions] = useState<SessionSummary[] | null>(null);
+  const cwdRef = useRef(cwd);
+  cwdRef.current = cwd;
   const logoEmblem = useRef<HTMLSpanElement>(null);
   const logoTitle = useRef<HTMLSpanElement>(null);
   const soundRef = useRef(settings.sound);
@@ -36,14 +39,24 @@ export function App({ initial }: { initial: Settings }) {
     document.documentElement.lang = settings.language;
   }, [settings.theme, settings.language]);
 
+  const loadSessions = useCallback((dir: string | null) => {
+    if (!dir) { setSessions(null); return; }
+    window.archangel.listSessions(dir).then(
+      (list) => { if (cwdRef.current === dir) setSessions(list); },
+      () => setSessions([]),
+    );
+  }, []);
+  useEffect(() => loadSessions(cwd), [cwd, loadSessions]);
+
   useEffect(
     () =>
       window.archangel.onEvent((e) => {
         dispatch(e);
-        if (e.type === 'session') setCwd(e.cwd);
+        if (e.type === 'session') { cwdRef.current = e.cwd; setCwd(e.cwd); loadSessions(e.cwd); }
+        if (e.type === 'result') loadSessions(cwdRef.current);
         if (e.type === 'alert' && soundRef.current.enabled) void playSound(soundRef.current);
       }),
-    [],
+    [loadSessions],
   );
 
   useEffect(() => {
@@ -65,12 +78,16 @@ export function App({ initial }: { initial: Settings }) {
   const pickFolder = async () => {
     const p = await window.archangel.pickFolder();
     if (!p || p === cwd) return;
-    if (hasSession) {
-      if (!window.confirm(t('folderConfirmSwitch'))) return;
-      await window.archangel.newSession().catch((e) => dispatch({ type: 'local_error', message: msg(e) }));
-      setDiffPath(null);
-    }
+    if (hasSession && !window.confirm(t('folderConfirmSwitch'))) return;
+    setDiffPath(null);
     setCwd(p);
+    await openSession(p, null);
+  };
+
+  // Ends the live session (it stays saved and listed) and starts one in dir; resumeId replays history.
+  const openSession = async (dir: string, resumeId: string | null) => {
+    setDiffPath(null);
+    await window.archangel.openSession({ cwd: dir, resumeId }).catch((e) => dispatch({ type: 'local_error', message: t('openFailed', { msg: msg(e) }) }));
   };
 
   const newChat = async () => {
@@ -127,13 +144,13 @@ export function App({ initial }: { initial: Settings }) {
           <main id="pane-main" role="tabpanel" aria-labelledby="tab-main" className={`tab-pane${tab === 'main' ? '' : ' hidden'}`} inert={tab !== 'main'}>
             <Group orientation="horizontal" className="group" defaultLayout={h.defaultLayout} onLayoutChanged={h.onLayoutChanged}>
               <Panel id="left" defaultSize="21" minSize={190} className="panel-wrap">
-                <UsagePanel usage={s.usage} session={s.session} state={s.state} onRefresh={() => window.archangel.refreshUsage()} />
+                <UsagePanel usage={s.usage} session={s.session} state={s.state} onRefresh={() => window.archangel.refreshUsage()} sessions={sessions} onOpenSession={(id) => cwd && void openSession(cwd, id)} />
               </Panel>
               <Separator className="sep v" />
               <Panel id="center" defaultSize="55" minSize={340} className="panel-wrap">
                 <Group orientation="vertical" className="group" defaultLayout={v.defaultLayout} onLayoutChanged={v.onLayoutChanged}>
                   <Panel id="chat" defaultSize="64" minSize={180} className="panel-wrap">
-                    <Chat items={s.items} state={s.state} retry={s.retry} cwd={cwd} onPickFolder={pickFolder} onNewChat={newChat} onSend={send} onStop={() => void window.archangel.stop()} />
+                    <Chat context={s.context} slash={s.slash} items={s.items} state={s.state} retry={s.retry} cwd={cwd} onPickFolder={pickFolder} onNewChat={newChat} onSend={send} onStop={() => void window.archangel.stop()} />
                   </Panel>
                   <Separator className="sep h" />
                   <Panel id="log" defaultSize="36" minSize={90} className="panel-wrap">

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { SessionState } from '../../../shared/ipc';
+import type { ContextSnapshot, SessionState, SlashCommandInfo } from '../../../shared/ipc';
 import { useT } from '../i18n';
 import type { ChatItem, RetryInfo } from '../store';
 import { Markdown } from './Markdown';
@@ -54,6 +54,21 @@ function Item({ item }: { item: ChatItem }) {
         </div>
       );
     }
+    case 'note':
+      return (
+        <div className="sys-note">
+          <div className="who">{t('commandOutput')}</div>
+          <pre>{item.text}</pre>
+        </div>
+      );
+    case 'resumed':
+      return (
+        <div className="resumed" role="separator">
+          <span className="turn-rule" aria-hidden="true" />
+          <span>✦ {t('resumed')} ✦</span>
+          <span className="turn-rule" aria-hidden="true" />
+        </div>
+      );
     case 'error':
       return (
         <div className="chat-error" role="alert">
@@ -74,9 +89,55 @@ function Item({ item }: { item: ChatItem }) {
   }
 }
 
+function ContextMeter({ ctx }: { ctx: ContextSnapshot | null }) {
+  const { t, lang } = useT();
+  const n = new Intl.NumberFormat(lang, { notation: 'compact', maximumFractionDigits: 1 });
+  const pct = ctx ? Math.max(0, Math.min(100, ctx.percentage)) : null;
+  return (
+    <div className={`ctx${pct != null && pct >= 80 ? ' hot' : ''}`}>
+      <button type="button" className="ctx-btn" aria-describedby="ctx-pop" aria-label={ctx ? `${t('contextLabel')}: ${Math.round(pct!)}%` : t('contextNone')}>
+        <span className="ctx-label">{t('contextLabel')}</span>
+        <span className="ctx-bar" aria-hidden="true"><span style={{ transform: `scaleX(${(pct ?? 0) / 100})` }} /></span>
+        <span className="ctx-val">{ctx ? `${Math.round(pct!)}% · ${t('contextTokens', { used: n.format(ctx.usedTokens), max: n.format(ctx.maxTokens) })}` : '—'}</span>
+      </button>
+      <div className="ctx-pop" id="ctx-pop" role="tooltip">
+        {ctx ? (
+          <>
+            <div className="ctx-pop-h">{t('contextBreakdown')} · {ctx.model}</div>
+            <table>
+              <tbody>
+                {ctx.categories.map((c) => (
+                  <tr key={c.name} className={c.kind}>
+                    <td>{c.name}</td>
+                    <td className="num">{n.format(c.tokens)}</td>
+                    <td className="num">{ctx.maxTokens ? `${((c.tokens / ctx.maxTokens) * 100).toFixed(1)}%` : ''}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </>
+        ) : t('contextNone')}
+      </div>
+    </div>
+  );
+}
+
+/** Commands matching a draft like "/pl"; null when the popover should not show. */
+export function matchSlash(draft: string, list: SlashCommandInfo[]): SlashCommandInfo[] | null {
+  const m = /^\/(\S*)$/.exec(draft);
+  if (!m) return null;
+  const q = m[1].toLowerCase();
+  const names = (c: SlashCommandInfo) => [c.name, ...c.aliases].map((x) => x.toLowerCase());
+  const starts = list.filter((c) => names(c).some((x) => x.startsWith(q)));
+  const rest = list.filter((c) => !starts.includes(c) && c.name.toLowerCase().includes(q));
+  return [...starts, ...rest];
+}
+
 export function Chat({
-  items, state, retry, cwd, onPickFolder, onNewChat, onSend, onStop,
+  items, state, retry, cwd, onPickFolder, onNewChat, onSend, onStop, context, slash,
 }: {
+  context: ContextSnapshot | null;
+  slash: SlashCommandInfo[];
   items: ChatItem[];
   retry: RetryInfo | null;
   state: SessionState;
@@ -91,6 +152,12 @@ export function Chat({
   const [sending, setSending] = useState(false);
   const { ref, onScroll } = useStickyScroll(items);
   const busy = state !== 'idle';
+  const [sel, setSel] = useState(0);
+  const [dismissed, setDismissed] = useState<string | null>(null);
+  const matches = draft === dismissed ? null : matchSlash(draft, slash);
+  const open = !!matches && matches.length > 0;
+  const active = open ? Math.min(sel, matches.length - 1) : -1;
+  const pick = (c: SlashCommandInfo) => { setDraft(`/${c.name} `); setSel(0); };
   const send = async () => {
     const text = draft.trim();
     if (!text || busy || sending) return;
@@ -108,6 +175,7 @@ export function Chat({
         </button>
         <button className="btn ghost" onClick={onNewChat}>{t('newChat')}</button>
       </header>
+      <ContextMeter ctx={context} />
       <div className="chat-scroll scroll" ref={ref} onScroll={onScroll} aria-live="polite" aria-relevant="additions">
         {items.length === 0 ? <p className="empty">{t('chatEmpty')}</p> : items.map((it) => <Item key={`${it.kind}-${it.id}`} item={it} />)}
       </div>
@@ -125,10 +193,42 @@ export function Chat({
         </div>
       )}
       <form className="composer" onSubmit={(e) => { e.preventDefault(); void send(); }}>
+        {open && (
+          <ul className="slash-pop" id="slash-list" role="listbox" aria-label={t('slashList')}>
+            {matches.map((c, i) => (
+              <li
+                key={c.name} id={`slash-${i}`} role="option" aria-selected={i === active}
+                className={i === active ? 'on' : undefined}
+                onMouseDown={(e) => { e.preventDefault(); pick(c); }}
+                onMouseMove={() => setSel(i)}
+              >
+                <span className="slash-name">/{c.name}</span>
+                {c.argumentHint && <span className="slash-arg">{c.argumentHint}</span>}
+                {c.builtin && <span className="slash-badge">{t('slashBuiltin')}</span>}
+                <span className="slash-desc">{c.description}</span>
+              </li>
+            ))}
+          </ul>
+        )}
         <textarea
           value={draft}
-          onChange={(e) => setDraft(e.target.value)}
+          onChange={(e) => { setDraft(e.target.value); setSel(0); }}
+          role="combobox"
+          aria-autocomplete="list"
+          aria-expanded={open}
+          aria-controls={open ? 'slash-list' : undefined}
+          aria-activedescendant={open ? `slash-${active}` : undefined}
           onKeyDown={(e) => {
+            if (open) {
+              if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                e.preventDefault();
+                const d = e.key === 'ArrowDown' ? 1 : -1;
+                setSel((active + d + matches.length) % matches.length);
+                return;
+              }
+              if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing)) { e.preventDefault(); pick(matches[active]); return; }
+              if (e.key === 'Escape') { e.preventDefault(); setDismissed(draft); return; }
+            }
             if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); }
           }}
           placeholder={t('promptPlaceholder')}

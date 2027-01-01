@@ -103,6 +103,44 @@ export interface PermissionRequest {
 
 export type SessionState = 'idle' | 'starting' | 'running';
 
+/** A saved Claude Code session (SDK listSessions), shared with the CLI's `claude --resume`. */
+export interface SessionSummary {
+  sessionId: string;
+  /** customTitle, else SDK summary, else first prompt. */
+  title: string;
+  /** ms epoch. */
+  lastModified: number;
+  cwd: string;
+}
+
+/** One replayed item of a resumed session's transcript (SDK getSessionMessages). */
+export type HistoryItem =
+  | { kind: 'user'; id: string; text: string }
+  | { kind: 'assistant'; id: string; text: string }
+  | { kind: 'tool'; id: string; name: string; input: Record<string, unknown>; isError: boolean; summary: string };
+
+/** Context window usage as reported by the SDK (getContextUsage); never estimated by the app. */
+export interface ContextSnapshot {
+  usedTokens: number;
+  maxTokens: number;
+  /** 0-100 as reported. */
+  percentage: number;
+  /** Rows with kind 'used' or 'buffer' only, largest first. */
+  categories: { name: string; tokens: number; kind: 'used' | 'buffer' }[];
+  model: string;
+  updatedAt: number;
+}
+
+/** A slash command the live session accepts (SDK supportedCommands / commands_changed). */
+export interface SlashCommandInfo {
+  /** Without the leading slash. */
+  name: string;
+  description: string;
+  argumentHint: string;
+  aliases: string[];
+  builtin: boolean;
+}
+
 /** Events pushed from main to renderer on channel 'agent:event'. */
 export type AgentEvent =
   | { type: 'session'; sessionId: string; model: string; cwd: string; claudePath: string; claudeVersion: string | null }
@@ -130,6 +168,14 @@ export type AgentEvent =
   /** End of one prompt's turn. */
   | { type: 'result'; ok: boolean; text: string; costUsd: number | null; durationMs: number | null }
   | { type: 'error'; message: string }
+  /** Replayed transcript after openSession with a resumeId; renderer shows it as past chat (after 'cleared'). */
+  | { type: 'history'; sessionId: string; items: HistoryItem[] }
+  /** Context usage; sent after the session initializes and after every result/compaction. */
+  | { type: 'context'; context: ContextSnapshot | null }
+  /** Full slash-command list for the live session; replaces the previous list. */
+  | { type: 'commands'; commands: SlashCommandInfo[] }
+  /** Output of a local slash command (system local_command_output), shown in chat as a system note. */
+  | { type: 'command_output'; id: string; text: string }
   /** Renderer plays the configured sound; main already decided the category is enabled. */
   | { type: 'alert'; kind: AlertKind }
   /** Full reset after newSession(). */
@@ -151,12 +197,20 @@ export interface ArchangelApi {
   pickSoundFile(): Promise<string | null>;
   /** data: URL of the sound file, or null if unreadable. */
   readSoundFile(path: string): Promise<string | null>;
-  /** Starts a session in cwd if none, or sends a follow-up. Rejects if a turn is running or cwd differs from the live session's. */
+  /** Starts a session in cwd if none, or sends a follow-up. A prompt starting with '/' is a slash command, passed through as is. Rejects if a turn is running or cwd differs from the live session's. */
   sendPrompt(args: SendPromptArgs): Promise<void>;
   /** Interrupts the running turn; pending permission requests are denied. */
   stop(): Promise<void>;
   /** Ends the session; clears chat, commands and changed files (emits 'cleared'). */
   newSession(): Promise<void>;
+  /** Saved sessions for this folder, newest first. */
+  listSessions(cwd: string): Promise<SessionSummary[]>;
+  /**
+   * Ends any live session (rejects while a turn runs), emits 'cleared', then starts Claude Code in cwd
+   * without sending a prompt: resumeId → SDK resume (emits 'history' first); null → fresh session.
+   * Then emits 'session', 'commands' and 'context'. sendPrompt continues this session.
+   */
+  openSession(args: { cwd: string; resumeId: string | null }): Promise<void>;
   respondPermission(id: string, decision: 'allow' | 'deny'): Promise<void>;
   getFileDiff(path: string): Promise<FileDiff | null>;
   /** Re-queries usage (starts a lightweight control session if none); also emits a 'usage' event. */
@@ -175,6 +229,8 @@ export const IPC = {
   sendPrompt: 'agent:send',
   stop: 'agent:stop',
   newSession: 'agent:new',
+  listSessions: 'sessions:list',
+  openSession: 'sessions:open',
   respondPermission: 'agent:permission',
   getFileDiff: 'files:diff',
   refreshUsage: 'usage:refresh',

@@ -71,6 +71,8 @@ function registerIpc() {
   ipcMain.handle(IPC.sendPrompt, (_e, args) => session.sendPrompt(args));
   ipcMain.handle(IPC.stop, () => session.stop());
   ipcMain.handle(IPC.newSession, () => session.newSession());
+  ipcMain.handle(IPC.listSessions, (_e, cwd) => session.listSessions(cwd));
+  ipcMain.handle(IPC.openSession, (_e, args) => session.openSession(args));
   ipcMain.handle(IPC.respondPermission, (_e, id, decision) => session.respondPermission(String(id), decision === 'allow' ? 'allow' : 'deny'));
   ipcMain.handle(IPC.getFileDiff, (_e, path) => session.getFileDiff(path));
   ipcMain.handle(IPC.refreshUsage, () => session.refreshUsage());

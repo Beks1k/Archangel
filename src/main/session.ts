@@ -1,4 +1,6 @@
 import {
+  getSessionMessages,
+  listSessions,
   query,
   type CanUseTool,
   type HookCallback,
@@ -12,10 +14,10 @@ import { readFile } from 'node:fs/promises';
 import { statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, relative, resolve } from 'node:path';
-import type { AgentEvent, CommandEntry, FileDiff, SendPromptArgs, Settings, UsageSnapshot } from '../shared/ipc';
+import type { AgentEvent, CommandEntry, FileDiff, SendPromptArgs, SessionSummary, Settings, UsageSnapshot } from '../shared/ipc';
 import { buildEnv, CLAUDE_NOT_FOUND, claudeVersion, findClaude } from './claude';
 import { log } from './log';
-import { diffStats, fileKind, INTERRUPTED, retryEvent, parseExitCode, unavailableUsage, unifiedDiff, usageFromApi, usageFromRateLimit } from './pure';
+import { commandsFromSdk, contextFromApi, diffStats, fileKind, historyFromMessages, INTERRUPTED, retryEvent, sessionsFromSdk, parseExitCode, unavailableUsage, unifiedDiff, usageFromApi, usageFromRateLimit } from './pure';
 
 const FILE_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
 /** Shell tools shown in the command log (Claude Code on Windows often uses PowerShell instead of Bash). */
@@ -29,6 +31,11 @@ const cap = (s: unknown) => (typeof s === 'string' ? (s.length > OUT_CAP ? s.sli
 const key = (p: string) => (process.platform === 'win32' ? resolve(p).toLowerCase() : resolve(p));
 const isDir = (p: string) => { try { return statSync(p).isDirectory(); } catch { return false; } };
 const readOrNull = (p: string) => readFile(p, 'utf8').catch(() => null);
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+function checkDir(cwd: unknown): string {
+  if (typeof cwd !== 'string' || !isAbsolute(cwd) || !isDir(cwd)) throw new Error(`Project folder does not exist: ${cwd}`);
+  return resolve(cwd);
+}
 
 function withTimeout<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
   return new Promise((res, rej) => {
@@ -89,12 +96,12 @@ export class Session {
     const prompt = args?.prompt;
     const cwd = args?.cwd;
     if (typeof prompt !== 'string' || !prompt.trim()) throw new Error('The prompt is empty.');
-    if (typeof cwd !== 'string' || !isAbsolute(cwd) || !isDir(cwd)) throw new Error(`Project folder does not exist: ${cwd}`);
+    checkDir(cwd);
     if (this.running) throw new Error('A turn is already running. Stop it or wait for it to finish.');
     if (this.live && key(cwd) !== key(this.live.cwd)) {
       throw new Error(`This chat runs in ${this.live.cwd}. Start a new chat to use another folder.`);
     }
-    if (!this.live) this.start(resolve(cwd));
+    if (!this.live) this.start(resolve(cwd), null);
     this.running = true;
     this.emit({ type: 'user_message', id: randomUUID(), text: prompt });
     this.emit({ type: 'state', state: 'running' });
@@ -112,6 +119,30 @@ export class Session {
   }
 
   async newSession(): Promise<void> {
+    this.reset();
+  }
+
+  async listSessions(cwd: string): Promise<SessionSummary[]> {
+    const dir = checkDir(cwd);
+    return sessionsFromSdk(await listSessions({ dir }), dir);
+  }
+
+  /** Ends any live session, replays the saved transcript (if resuming) and starts Claude Code without a prompt. */
+  async openSession(args: { cwd: string; resumeId: string | null }): Promise<void> {
+    const cwd = checkDir(args?.cwd);
+    const resumeId = args?.resumeId ?? null;
+    if (resumeId !== null && (typeof resumeId !== 'string' || !UUID_RE.test(resumeId))) throw new Error('Invalid session id.');
+    if (this.running) throw new Error('A turn is already running. Stop it or wait for it to finish.');
+    this.reset();
+    if (resumeId) {
+      const msgs = await getSessionMessages(resumeId, { dir: cwd });
+      if (!msgs.length) throw new Error(`Session ${resumeId} was not found in ${cwd}.`);
+      this.emit({ type: 'history', sessionId: resumeId, items: historyFromMessages(msgs) });
+    }
+    this.start(cwd, resumeId);
+  }
+
+  private reset() {
     const live = this.live;
     this.live = null;
     for (const f of [...this.pending.values()]) f(false, false);
@@ -160,7 +191,7 @@ export class Session {
 
   // ---------- session lifecycle ----------
 
-  private start(cwd: string) {
+  private start(cwd: string, resumeId: string | null) {
     const claudePath = findClaude();
     if (!claudePath) {
       this.emit({ type: 'error', message: CLAUDE_NOT_FOUND });
@@ -169,10 +200,13 @@ export class Session {
     const s = this.settings();
     const inbox = new Inbox();
     this.stderrTail = '';
+    // Known up front so 'session' can be sent before any prompt; sessions persist (SDK default) for later resume.
+    const sessionId = resumeId ?? randomUUID();
     const q = query({
       prompt: inbox,
       options: {
         cwd,
+        ...(resumeId ? { resume: resumeId } : { sessionId }),
         pathToClaudeCodeExecutable: claudePath,
         env: buildEnv(),
         includePartialMessages: true,
@@ -194,6 +228,37 @@ export class Session {
     this.live = { q, inbox, cwd, claudePath };
     this.emit({ type: 'state', state: 'starting' });
     void this.pump(this.live);
+    void this.afterStart(this.live, sessionId, s.model);
+  }
+
+  /** Control requests that work before any prompt: session info, slash commands, context. */
+  private async afterStart(live: Live, sessionId: string, model: string) {
+    try {
+      const cmds = await withTimeout(live.q.supportedCommands(), 60_000, 'Loading slash commands');
+      if (this.live !== live) return;
+      if (!this.initSeen) {
+        this.emit({ type: 'session', sessionId, model: model || 'default', cwd: live.cwd, claudePath: live.claudePath, claudeVersion: await claudeVersion(live.claudePath) });
+      }
+      this.emit({ type: 'commands', commands: commandsFromSdk(cmds) });
+    } catch (e) {
+      log('supportedCommands failed', msg(e));
+    }
+    if (this.live === live) {
+      if (!this.running) this.emit({ type: 'state', state: 'idle' }); // ready for a prompt
+      await this.refreshContext();
+    }
+  }
+
+  private async refreshContext() {
+    const live = this.live;
+    if (!live) return;
+    try {
+      const r = await withTimeout(live.q.getContextUsage({ detail: 'summary' }), 30_000, 'Context usage');
+      if (this.live === live) this.emit({ type: 'context', context: contextFromApi(r) });
+    } catch (e) {
+      log('getContextUsage failed', msg(e));
+      if (this.live === live) this.emit({ type: 'context', context: null });
+    }
   }
 
   private async pump(live: Live) {
@@ -233,6 +298,12 @@ export class Session {
             this.emit({ type: 'session', sessionId: m.session_id, model: m.model, cwd: m.cwd, claudePath: live.claudePath, claudeVersion: claudeVer });
           })();
           if (first) void this.refreshUsage();
+        } else if (m.subtype === 'commands_changed') {
+          this.emit({ type: 'commands', commands: commandsFromSdk(m.commands) });
+        } else if (m.subtype === 'compact_boundary') {
+          void this.refreshContext();
+        } else if (m.subtype === 'local_command_output') {
+          this.emit({ type: 'command_output', id: m.uuid, text: m.content });
         }
         break;
       case 'stream_event': {
@@ -285,6 +356,7 @@ export class Session {
         this.emit({ type: 'result', ok, text, costUsd: m.total_cost_usd ?? null, durationMs: m.duration_ms ?? null });
         this.emit({ type: 'state', state: 'idle' });
         void this.refreshUsage();
+        void this.refreshContext();
         break;
       }
       case 'rate_limit_event': {
@@ -468,6 +540,7 @@ export class Session {
         pathToClaudeCodeExecutable: claudePath,
         env: buildEnv(),
         settingSources: ['user'], // login/config only; no project hooks for a background probe
+        persistSession: false, // the probe must not show up as a saved session
         stderr: (d) => log('[usage stderr]', d.trimEnd()),
       },
     });

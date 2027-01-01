@@ -2,7 +2,11 @@
 import { structuredPatch, createTwoFilesPatch } from 'diff';
 import {
   DEFAULT_SETTINGS,
+  type ContextSnapshot,
+  type HistoryItem,
+  type SessionSummary,
   type Settings,
+  type SlashCommandInfo,
   type UsageSnapshot,
   type UsageWindow,
 } from '../shared/ipc';
@@ -123,3 +127,95 @@ export const retryEvent = (m: any) => ({
   error: String(m?.error ?? 'unknown'),
   status: typeof m?.error_status === 'number' ? m.error_status : null,
 });
+
+// ---------- sessions, history, context, commands ----------
+
+/** SDKSessionInfo[] → SessionSummary[], newest first. */
+export function sessionsFromSdk(list: any[], dir: string): SessionSummary[] {
+  return (Array.isArray(list) ? list : [])
+    .filter((s) => typeof s?.sessionId === 'string')
+    .map((s) => ({
+      sessionId: s.sessionId,
+      title: String(s.customTitle || s.summary || s.firstPrompt || '').trim().slice(0, 200) || '(untitled)',
+      lastModified: Number(s.lastModified) || 0,
+      cwd: typeof s.cwd === 'string' && s.cwd ? s.cwd : dir,
+    }))
+    .sort((a, b) => b.lastModified - a.lastModified);
+}
+
+const textOf = (c: any): string =>
+  typeof c === 'string' ? c : Array.isArray(c) ? c.filter((b) => b?.type === 'text').map((b) => b.text).join('\n') : '';
+
+/** Transcript text that is CLI bookkeeping, not something the user typed. */
+const NOISE = /^\s*(<local-command-|<system-reminder>|<command-message>|Caveat: The messages below|\[Request interrupted)/;
+
+/** A stored slash-command invocation ("<command-name>/x</command-name><command-args>a</command-args>") → "/x a". */
+function slashText(t: string): string | null {
+  const name = /<command-name>([^<]*)<\/command-name>/.exec(t)?.[1]?.trim();
+  if (!name) return null;
+  const args = /<command-args>([^<]*)<\/command-args>/.exec(t)?.[1]?.trim();
+  return args ? `${name} ${args}` : name;
+}
+
+/** SDK getSessionMessages → HistoryItem[]: user text, assistant text per message id, tools paired with their results. */
+export function historyFromMessages(msgs: any[]): HistoryItem[] {
+  const items: HistoryItem[] = [];
+  const tools = new Map<string, Extract<HistoryItem, { kind: 'tool' }>>();
+  for (const m of Array.isArray(msgs) ? msgs : []) {
+    if (m?.parent_tool_use_id) continue; // subagent internals
+    // Meta prompts and the compaction summary are CLI-generated, not typed by the user.
+    if (m.is_meta || m.isMeta || m.isCompactSummary) continue;
+    const content = m?.message?.content;
+    if (m.type === 'user') {
+      if (Array.isArray(content)) {
+        for (const b of content) {
+          if (b?.type !== 'tool_result') continue;
+          const t = tools.get(b.tool_use_id);
+          if (t) { t.isError = !!b.is_error; t.summary = textOf(b.content).slice(0, 300); }
+        }
+      }
+      const raw = textOf(content);
+      const text = slashText(raw) ?? (NOISE.test(raw) ? '' : raw.trim());
+      if (text) items.push({ kind: 'user', id: String(m.uuid), text });
+    } else if (m.type === 'assistant' && Array.isArray(content)) {
+      const id = String(m.message.id ?? m.uuid);
+      for (const b of content) {
+        if (b?.type === 'text' && b.text) {
+          const prev = items.at(-1);
+          if (prev?.kind === 'assistant' && prev.id === id) prev.text += `\n\n${b.text}`;
+          else items.push({ kind: 'assistant', id, text: b.text });
+        } else if (b?.type === 'tool_use') {
+          const t = { kind: 'tool' as const, id: String(b.id), name: String(b.name), input: (b.input ?? {}) as Record<string, unknown>, isError: false, summary: '' };
+          tools.set(t.id, t);
+          items.push(t);
+        }
+      }
+    }
+  }
+  return items;
+}
+
+/** SDKControlGetContextUsageResponse → ContextSnapshot (used/buffer rows only, largest first). */
+export function contextFromApi(r: any, now = Date.now()): ContextSnapshot | null {
+  if (!r || typeof r.totalTokens !== 'number' || typeof r.maxTokens !== 'number') return null;
+  return {
+    usedTokens: r.totalTokens,
+    maxTokens: r.maxTokens,
+    percentage: typeof r.percentage === 'number' ? r.percentage : 0,
+    categories: (Array.isArray(r.categories) ? r.categories : [])
+      .filter((c: any) => c?.kind === 'used' || c?.kind === 'buffer')
+      .map((c: any) => ({ name: String(c.name), tokens: Number(c.tokens) || 0, kind: c.kind }))
+      .sort((a: any, b: any) => b.tokens - a.tokens),
+    model: String(r.model ?? ''),
+    updatedAt: now,
+  };
+}
+
+export const commandsFromSdk = (list: any[]): SlashCommandInfo[] =>
+  (Array.isArray(list) ? list : []).filter((c) => c?.name).map((c) => ({
+    name: String(c.name).replace(/^\//, ''),
+    description: String(c.description ?? ''),
+    argumentHint: String(c.argumentHint ?? ''),
+    aliases: Array.isArray(c.aliases) ? c.aliases.map(String) : [],
+    builtin: !!c.builtin,
+  }));

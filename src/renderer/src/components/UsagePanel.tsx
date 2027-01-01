@@ -1,5 +1,5 @@
 import { useEffect, useId, useState } from 'react';
-import type { SessionState, UsageSnapshot, UsageWindow } from '../../../shared/ipc';
+import type { SessionState, SessionSummary, UsageSnapshot, UsageWindow } from '../../../shared/ipc';
 import { relative, useT, type Key } from '../i18n';
 import type { SessionInfo } from '../store';
 import { WingSilhouette } from './Emblem';
@@ -88,8 +88,13 @@ const REASON_KEY: Record<string, Key> = {
 const STATE_KEY: Record<SessionState, Key> = { idle: 'stateIdle', starting: 'stateStarting', running: 'stateRunning' };
 
 export function UsagePanel({
-  usage, session, state, onRefresh,
-}: { usage: UsageSnapshot | null; session: SessionInfo | null; state: SessionState; onRefresh: () => Promise<unknown> }) {
+  usage, session, state, onRefresh, sessions, onOpenSession,
+}: {
+  usage: UsageSnapshot | null; session: SessionInfo | null; state: SessionState; onRefresh: () => Promise<unknown>;
+  /** null = no folder chosen. */
+  sessions: SessionSummary[] | null;
+  onOpenSession: (id: string) => void;
+}) {
   const { t, lang } = useT();
   const now = useNow();
   const [busy, setBusy] = useState(false);
@@ -135,6 +140,38 @@ export function UsagePanel({
           ) : null}
         </dl>
         {!session && <p className="muted small">{t('sessionNone')}</p>}
+
+        <div className="rule" aria-hidden="true"><span /></div>
+
+        <h2 className="sub-h" id="sessions-h">{t('sessionsTitle')}</h2>
+        {sessions == null ? (
+          <p className="muted small">{t('sessionsNoFolder')}</p>
+        ) : sessions.length === 0 ? (
+          <p className="muted small">{t('sessionsEmpty')}</p>
+        ) : (
+          <ul className="sessions" aria-labelledby="sessions-h">
+            {sessions.map((x) => {
+              const live = x.sessionId === session?.sessionId;
+              return (
+                <li key={x.sessionId}>
+                  <button
+                    className={`sess${live ? ' live' : ''}`}
+                    onClick={() => onOpenSession(x.sessionId)}
+                    disabled={state !== 'idle' || live}
+                    aria-current={live || undefined}
+                    title={state !== 'idle' ? t('sessionsBusy') : t('sessionsOpen', { title: x.title })}
+                  >
+                    <span className="sess-title">{x.title}</span>
+                    <span className="sess-meta">
+                      {live && <span className="sess-live">{t('sessionsLive')}</span>}
+                      <time dateTime={new Date(x.lastModified).toISOString()}>{relative(t, x.lastModified, now)}</time>
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
       </div>
     </section>
   );

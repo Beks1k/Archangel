@@ -55,4 +55,42 @@ const env = { PATH: 'p', CLAUDECODE: '1', CLAUDE_CODE_ENTRYPOINT: 'x', ANTHROPIC
 assert.deepEqual(p.childEnv(env), { PATH: 'p', HOME: 'h', CLAUDE_CONFIG_DIR: 'keep' });
 assert.deepEqual(p.childEnv({ ...env, CLAUDECODE: undefined }), { ...env, CLAUDECODE: undefined });
 
+// sessions list
+const ss = p.sessionsFromSdk([{ sessionId: 'a', summary: 'sum', lastModified: 1 }, { sessionId: 'b', customTitle: 'T', summary: 's', lastModified: 5, cwd: 'C:\\x' }, { sessionId: 'c', summary: '', firstPrompt: 'hi', lastModified: 3 }, { junk: 1 }], 'C:\\d');
+assert.deepEqual(ss.map((x) => [x.sessionId, x.title, x.cwd]), [['b', 'T', 'C:\\x'], ['c', 'hi', 'C:\\d'], ['a', 'sum', 'C:\\d']]);
+
+// history
+const h = p.historyFromMessages([
+  { type: 'user', uuid: 'u0', parent_tool_use_id: null, isCompactSummary: true, is_meta: true, message: { role: 'user', content: 'This session is being continued…' } },
+  { type: 'user', uuid: 'u1', parent_tool_use_id: null, message: { role: 'user', content: 'Fix it' } },
+  { type: 'assistant', uuid: 'a1', parent_tool_use_id: null, message: { id: 'm1', content: [{ type: 'text', text: 'On it' }] } },
+  { type: 'assistant', uuid: 'a2', parent_tool_use_id: null, message: { id: 'm1', content: [{ type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'ls' } }] } },
+  { type: 'user', uuid: 'u2', parent_tool_use_id: null, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', is_error: true, content: 'Exit code 1' }] } },
+  { type: 'assistant', uuid: 'a3', parent_tool_use_id: 't1', message: { id: 'sub', content: [{ type: 'text', text: 'subagent' }] } },
+  { type: 'user', uuid: 'u3', parent_tool_use_id: null, message: { role: 'user', content: '<command-name>/compact</command-name>\n<command-message>compact</command-message>\n<command-args>keep it short</command-args>' } },
+  { type: 'user', uuid: 'u4', parent_tool_use_id: null, message: { role: 'user', content: '<local-command-stdout>Compacted</local-command-stdout>' } },
+  { type: 'user', uuid: 'u5', parent_tool_use_id: null, message: { role: 'user', content: [{ type: 'text', text: '[Request interrupted by user]' }] } },
+  { type: 'assistant', uuid: 'a4', parent_tool_use_id: null, message: { id: 'm2', content: [{ type: 'text', text: 'A' }] } },
+  { type: 'assistant', uuid: 'a5', parent_tool_use_id: null, message: { id: 'm2', content: [{ type: 'text', text: 'B' }] } },
+]);
+assert.deepEqual(h, [
+  { kind: 'user', id: 'u1', text: 'Fix it' },
+  { kind: 'assistant', id: 'm1', text: 'On it' },
+  { kind: 'tool', id: 't1', name: 'Bash', input: { command: 'ls' }, isError: true, summary: 'Exit code 1' },
+  { kind: 'user', id: 'u3', text: '/compact keep it short' },
+  { kind: 'assistant', id: 'm2', text: 'A\n\nB' },
+]);
+
+// context
+const c = p.contextFromApi({ totalTokens: 30000, maxTokens: 200000, percentage: 15, model: 'm', categories: [
+  { name: 'Messages', tokens: 100, kind: 'used' }, { name: 'Free', tokens: 9e4, kind: 'free' }, { name: 'System', tokens: 5000, kind: 'used' }, { name: 'Buffer', tokens: 3000, kind: 'buffer' }, { name: 'Def', tokens: 9, kind: 'deferred' }] }, 7);
+assert.deepEqual(c, { usedTokens: 30000, maxTokens: 200000, percentage: 15, model: 'm', updatedAt: 7, categories: [
+  { name: 'System', tokens: 5000, kind: 'used' }, { name: 'Buffer', tokens: 3000, kind: 'buffer' }, { name: 'Messages', tokens: 100, kind: 'used' }] });
+assert.equal(p.contextFromApi({}), null);
+
+// commands
+assert.deepEqual(p.commandsFromSdk([{ name: '/compact', description: 'd', argumentHint: '<x>' }, { name: 'plugin', description: '', argumentHint: '', aliases: ['plugins'], builtin: true }, {}]), [
+  { name: 'compact', description: 'd', argumentHint: '<x>', aliases: [], builtin: false },
+  { name: 'plugin', description: '', argumentHint: '', aliases: ['plugins'], builtin: true }]);
+
 console.log('selfcheck OK');

@@ -1,6 +1,6 @@
 // Fake window.archangel for viewing the UI in a plain browser (vite dev). Never used in Electron:
 // main.tsx only imports this when import.meta.env.DEV and window.archangel is undefined.
-import { DEFAULT_SETTINGS, type AgentEvent, type ArchangelApi, type FileDiff, type Settings, type UsageSnapshot } from '../../shared/ipc';
+import { DEFAULT_SETTINGS, type AgentEvent, type ArchangelApi, type ContextSnapshot, type FileDiff, type SessionSummary, type Settings, type SlashCommandInfo, type UsageSnapshot } from '../../shared/ipc';
 
 if (!window.archangel) {
   const listeners = new Set<(e: AgentEvent) => void>();
@@ -11,6 +11,37 @@ if (!window.archangel) {
   let session = false, running = false, turn = 0, usageCalls = 0;
   const perms = new Map<string, (d: 'allow' | 'deny') => void>();
   const diffs = new Map<string, FileDiff>();
+  const H = 3600000;
+  const saved: SessionSummary[] = [
+    { sessionId: 's-old-1', title: 'Add a loud flag to greet()', lastModified: Date.now() - 2 * H, cwd: 'C:\\Users\\dev\\projects\\halo' },
+    { sessionId: 's-old-2', title: 'Set up vitest and write the first tests', lastModified: Date.now() - 26 * H, cwd: 'C:\\Users\\dev\\projects\\halo' },
+    { sessionId: 's-old-3', title: 'Explain the project structure', lastModified: Date.now() - 9 * 24 * H, cwd: 'C:\\Users\\dev\\projects\\halo' },
+  ];
+  let liveId: string | null = null, ctxUsed = 18400;
+  const slash: SlashCommandInfo[] = [
+    { name: 'plugin', description: 'Manage Claude Code plugins', argumentHint: '[install|list] <name>', aliases: [], builtin: true },
+    { name: 'compact', description: 'Clear history but keep a summary in context', argumentHint: '<instructions>', aliases: [], builtin: true },
+    { name: 'context', description: 'Show current context usage', argumentHint: '', aliases: [], builtin: true },
+    { name: 'cost', description: 'Show the total cost of this session', argumentHint: '', aliases: [], builtin: true },
+    { name: 'review', description: 'Review a pull request', argumentHint: '<pr>', aliases: [], builtin: false },
+    { name: 'deploy-docs', description: 'Build and publish the docs site (project command)', argumentHint: '', aliases: ['docs'], builtin: false },
+  ];
+  const ctx = (): ContextSnapshot => ({
+    usedTokens: ctxUsed, maxTokens: 200000, percentage: (ctxUsed / 200000) * 100, model: settings.model || 'claude-opus-5-5', updatedAt: Date.now(),
+    categories: [
+      { name: 'Messages', tokens: Math.max(0, ctxUsed - 15200), kind: 'used' as const },
+      { name: 'System tools', tokens: 11800, kind: 'used' as const },
+      { name: 'System prompt', tokens: 3400, kind: 'used' as const },
+      { name: 'Autocompact buffer', tokens: 33000, kind: 'buffer' as const },
+    ].sort((a, b) => b.tokens - a.tokens),
+  });
+  function start(cwd: string, resumeId: string | null) {
+    session = true;
+    liveId = resumeId ?? `s-new-${Date.now()}`;
+    emit({ type: 'session', sessionId: liveId, model: settings.model || 'claude-opus-5-5', cwd, claudePath: 'C:\\Users\\dev\\.local\\bin\\claude.exe', claudeVersion: '3.1.4 (Claude Code)' });
+    emit({ type: 'commands', commands: slash });
+    emit({ type: 'context', context: ctx() });
+  }
 
   const usage = (): UsageSnapshot =>
     usageCalls % 2 === 1 || usageCalls === 0
@@ -42,11 +73,19 @@ if (!window.archangel) {
       emit({ type: 'retry', attempt: 3, maxRetries: 10, delayMs: 4200, error: 'overloaded', status: 503 });
       await wait(1500);
       emit({ type: 'retry_cleared' });
-      session = true;
-      emit({ type: 'session', sessionId: 'mock-session', model: settings.model || 'claude-opus-5-5', cwd, claudePath: 'C:\\Users\\dev\\.local\\bin\\claude.exe', claudeVersion: '3.1.4 (Claude Code)' });
+      start(cwd, null);
     }
+    if (!saved.some((x) => x.sessionId === liveId)) saved.unshift({ sessionId: liveId!, title: prompt, lastModified: Date.now(), cwd });
     emit({ type: 'state', state: 'running' });
     emit({ type: 'user_message', id: `u${n}`, text: prompt });
+    if (prompt.startsWith('/')) {
+      await wait(500);
+      emit({ type: 'command_output', id: `o${n}`, text: prompt.startsWith('/context') ? `Context Usage\nclaude-opus-5-5 · ${Math.round(ctxUsed / 1000)}k/200k tokens (${((ctxUsed / 200000) * 100).toFixed(1)}%)` : `Ran ${prompt.split(' ')[0]} (mock)` });
+      emit({ type: 'result', ok: true, text: '', costUsd: null, durationMs: 500 });
+      emit({ type: 'state', state: 'idle' });
+      running = false;
+      return;
+    }
     await stream(`a${n}`, "I'll look at the project first, then fix the greeting.\n\nRunning the **tests** to see what fails:");
     const t1 = `bash${n}a`;
     emit({ type: 'tool_use', messageId: `a${n}`, toolUseId: t1, name: 'Bash', input: { command: 'npm test -- --reporter=dot', description: 'Run the test suite' } });
@@ -86,6 +125,10 @@ if (!window.archangel) {
       ? 'Done. Changes:\n\n1. `greet()` now says *Hail* instead of Hello\n2. Added an optional `loud` flag\n\n```ts\ngreet("Gabriel", true) // "HAIL, GABRIEL!"\n```\n\nThe lint script does not exist, so I skipped it.'
       : 'Understood, I left `greet.ts` unchanged.');
     emit({ type: 'usage', usage: usage() });
+    ctxUsed = Math.min(196000, ctxUsed + 61000);
+    const me = saved.find((x) => x.sessionId === liveId);
+    if (me) me.lastModified = Date.now();
+    emit({ type: 'context', context: ctx() });
     emit({ type: 'result', ok: true, text: '', costUsd: 0.0421, durationMs: 5230 });
     emit({ type: 'alert', kind: 'taskFinished' });
     emit({ type: 'state', state: 'idle' });
@@ -117,9 +160,31 @@ if (!window.archangel) {
     newSession: async () => {
       running = false;
       session = false;
+      liveId = null;
       perms.forEach((r) => r('deny'));
       diffs.clear();
       emit({ type: 'cleared' });
+      emit({ type: 'state', state: 'idle' });
+    },
+    listSessions: async (cwd) => { await wait(120); return saved.filter((x) => x.cwd === cwd).sort((a, b) => b.lastModified - a.lastModified); },
+    openSession: async ({ cwd, resumeId }) => {
+      if (running) throw new Error('A turn is running');
+      perms.forEach((r) => r('deny'));
+      diffs.clear();
+      emit({ type: 'cleared' });
+      emit({ type: 'state', state: 'starting' });
+      await wait(500);
+      if (resumeId) {
+        ctxUsed = 42600;
+        emit({ type: 'history', sessionId: resumeId, items: [
+          { kind: 'user', id: 'h1', text: saved.find((x) => x.sessionId === resumeId)?.title ?? 'Earlier prompt' },
+          { kind: 'assistant', id: 'h2', text: 'Let me read `src/greet.ts` first.' },
+          { kind: 'tool', id: 'h3', name: 'Read', input: { file_path: `${cwd}\\src\\greet.ts` }, isError: false, summary: '7 lines' },
+          { kind: 'tool', id: 'h4', name: 'Bash', input: { command: 'npm test' }, isError: true, summary: 'Exit code 1' },
+          { kind: 'assistant', id: 'h5', text: 'Done: `greet()` now takes an optional **loud** flag.' },
+        ] });
+      } else ctxUsed = 18400;
+      start(cwd, resumeId);
       emit({ type: 'state', state: 'idle' });
     },
     respondPermission: async (id, d) => perms.get(id)?.(d),
