@@ -54,6 +54,19 @@ assert.equal(last('command').entry.status, 'failed'); assert.equal(last('command
 bash('b3', 'ls');
 s.handle({ type: 'user', parent_tool_use_id: null, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'b3', is_error: true, content: [{ type: 'text', text: 'Exit code 2\nx' }] }] } });
 assert.equal(last('tool_result').summary, 'Exit code 2\nx'); assert.equal(last('command').entry.exitCode, 2);
+// PowerShell: BashOutput-like response, and an unknown shape that falls back to tool_result
+const ps = (id, command) => s.handle({ type: 'assistant', parent_tool_use_id: null, message: { id: 'm3', content: [{ type: 'tool_use', id, name: 'PowerShell', input: { command } }] } });
+ps('p1', 'echo hi');
+await s.postHook({ ...base, hook_event_name: 'PostToolUse', tool_name: 'PowerShell', tool_use_id: 'p1', tool_input: { command: 'echo hi' }, tool_response: { stdout: 'hi', stderr: '', interrupted: false } });
+assert.deepEqual([last('command').entry.status, last('command').entry.stdout, last('command').entry.exitCode], ['done', 'hi', 0]);
+ps('p2', 'dir');
+await s.postHook({ ...base, hook_event_name: 'PostToolUse', tool_name: 'PowerShell', tool_use_id: 'p2', tool_input: { command: 'dir' }, tool_response: { output: 'x' } });
+assert.equal(last('command').entry.status, 'running');
+s.handle({ type: 'user', parent_tool_use_id: null, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'p2', content: 'a.txt' }] } });
+assert.deepEqual([last('command').entry.status, last('command').entry.stdout], ['done', 'a.txt']);
+ps('p3', 'exit 3');
+await s.failHook({ ...base, hook_event_name: 'PostToolUseFailure', tool_name: 'PowerShell', tool_use_id: 'p3', tool_input: { command: 'exit 3' }, error: 'Exit code 3' });
+assert.deepEqual([last('command').entry.status, last('command').entry.exitCode], ['failed', 3]);
 const ac = new AbortController();
 const p = s.canUseTool('Bash', { command: 'rm x' }, { signal: ac.signal, toolUseID: 'b4', title: 'Run rm x?' });
 const req = last('permission_request').request;

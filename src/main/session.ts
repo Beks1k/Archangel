@@ -18,6 +18,8 @@ import { log } from './log';
 import { diffStats, fileKind, INTERRUPTED, retryEvent, parseExitCode, unavailableUsage, unifiedDiff, usageFromApi, usageFromRateLimit } from './pure';
 
 const FILE_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
+/** Shell tools shown in the command log (Claude Code on Windows often uses PowerShell instead of Bash). */
+const SHELL_TOOLS = new Set(['Bash', 'PowerShell']);
 const DENY_MESSAGE = 'Denied by user in Archangel';
 // shortcut: command output is capped per stream to keep IPC light; raise if users need full logs.
 const OUT_CAP = 200_000;
@@ -74,6 +76,7 @@ export class Session {
   private settings: () => Settings;
   private interrupted = false;
   private retryShown = false;
+  private loggedShapes = new Set<string>();
 
   constructor(emit: (e: AgentEvent) => void, settings: () => Settings) {
     this.emit = emit;
@@ -255,7 +258,7 @@ export class Session {
           } else if (b.type === 'tool_use') {
             const input = (b.input ?? {}) as Record<string, unknown>;
             this.emit({ type: 'tool_use', messageId: id, toolUseId: b.id, name: b.name, input });
-            if (b.name === 'Bash' && !this.commands.has(b.id)) this.setCmd(b.id, input, {});
+            if (SHELL_TOOLS.has(b.name) && !this.commands.has(b.id)) this.setCmd(b.id, input, {});
           }
         }
         break;
@@ -307,7 +310,7 @@ export class Session {
       const finish: Finish = (allow, byUser) => {
         if (!this.pending.delete(id)) return;
         opts.signal.removeEventListener('abort', onAbort);
-        if (!allow && byUser && toolName === 'Bash') {
+        if (!allow && byUser && SHELL_TOOLS.has(toolName)) {
           this.deniedToolUses.add(opts.toolUseID);
           this.setCmd(opts.toolUseID, input, { status: 'denied' });
         }
@@ -381,14 +384,25 @@ export class Session {
 
   private postHook: HookCallback = async (input) => {
     if (input.hook_event_name !== 'PostToolUse') return {};
-    if (input.tool_name === 'Bash') {
-      const r = (input.tool_response ?? {}) as { stdout?: unknown; stderr?: unknown; interrupted?: unknown };
-      this.setCmd(input.tool_use_id, input.tool_input as Record<string, unknown>, {
-        status: r.interrupted ? 'interrupted' : 'done',
-        exitCode: r.interrupted ? null : 0,
-        stdout: cap(r.stdout),
-        stderr: cap(r.stderr),
-      });
+    if (SHELL_TOOLS.has(input.tool_name)) {
+      const raw = input.tool_response;
+      if (!this.loggedShapes.has(input.tool_name)) {
+        this.loggedShapes.add(input.tool_name);
+        log(`[shape] ${input.tool_name} tool_response`, raw && typeof raw === 'object' ? Object.keys(raw) : typeof raw);
+      }
+      const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+      // PowerShell's output shape is not in sdk-tools.d.ts: read BashOutput-like fields if present,
+      // otherwise leave the entry running so the tool_result text fills it (commandFromResult).
+      const stdout = typeof raw === 'string' ? raw : r.stdout;
+      if (typeof stdout === 'string') {
+        const code = typeof r.exitCode === 'number' ? r.exitCode : typeof r.exit_code === 'number' ? r.exit_code : 0;
+        this.setCmd(input.tool_use_id, input.tool_input as Record<string, unknown>, {
+          status: r.interrupted ? 'interrupted' : 'done',
+          exitCode: r.interrupted ? null : code,
+          stdout: cap(stdout),
+          stderr: cap(r.stderr),
+        });
+      }
     } else if (FILE_TOOLS.has(input.tool_name)) {
       await this.trackAfter(input);
     }
@@ -397,7 +411,7 @@ export class Session {
 
   private failHook: HookCallback = async (input) => {
     if (input.hook_event_name !== 'PostToolUseFailure') return {};
-    if (input.tool_name === 'Bash') {
+    if (SHELL_TOOLS.has(input.tool_name)) {
       const e = this.commands.get(input.tool_use_id);
       if (e?.status !== 'denied') {
         const err = String(input.error ?? '');
