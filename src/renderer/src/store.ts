@@ -1,0 +1,84 @@
+import type { AgentEvent, ChangedFile, CommandEntry, PermissionRequest, SessionState, UsageSnapshot } from '../../shared/ipc';
+
+export type SessionInfo = Extract<AgentEvent, { type: 'session' }>;
+
+export type ChatItem =
+  | { kind: 'user'; id: string; text: string }
+  | { kind: 'assistant'; id: string; text: string; final: boolean }
+  | { kind: 'tool'; id: string; name: string; input: Record<string, unknown>; result: { isError: boolean; summary: string } | null }
+  | { kind: 'error'; id: string; message: string }
+  | { kind: 'result'; id: string; ok: boolean; text: string; costUsd: number | null; durationMs: number | null };
+
+export interface AppState {
+  items: ChatItem[];
+  commands: CommandEntry[];
+  files: ChangedFile[];
+  permissions: PermissionRequest[];
+  usage: UsageSnapshot | null;
+  session: SessionInfo | null;
+  state: SessionState;
+}
+
+export const initialState: AppState = { items: [], commands: [], files: [], permissions: [], usage: null, session: null, state: 'idle' };
+
+export type Action = AgentEvent | { type: 'local_error'; message: string } | { type: 'perm_answered'; id: string };
+
+let seq = 0;
+const upsert = <T,>(list: T[], match: (x: T) => boolean, next: T) => {
+  const i = list.findIndex(match);
+  return i < 0 ? [...list, next] : list.map((x, j) => (j === i ? next : x));
+};
+
+export function reducer(s: AppState, e: Action): AppState {
+  switch (e.type) {
+    case 'session':
+      return { ...s, session: e };
+    case 'state':
+      return { ...s, state: e.state };
+    case 'user_message':
+      return { ...s, items: [...s.items, { kind: 'user', id: e.id, text: e.text }] };
+    case 'text_delta': {
+      const i = s.items.findIndex((x) => x.kind === 'assistant' && x.id === e.messageId);
+      if (i < 0) return { ...s, items: [...s.items, { kind: 'assistant', id: e.messageId, text: e.text, final: false }] };
+      return {
+        ...s,
+        items: s.items.map((x, j) => (j === i && x.kind === 'assistant' ? { ...x, text: x.text + e.text } : x)),
+      };
+    }
+    case 'assistant_text':
+      return {
+        ...s,
+        items: upsert(s.items, (x) => x.kind === 'assistant' && x.id === e.messageId, { kind: 'assistant', id: e.messageId, text: e.text, final: true }),
+      };
+    case 'tool_use':
+      return {
+        ...s,
+        items: upsert(s.items, (x) => x.kind === 'tool' && x.id === e.toolUseId, { kind: 'tool', id: e.toolUseId, name: e.name, input: e.input, result: null }),
+      };
+    case 'tool_result':
+      return {
+        ...s,
+        items: s.items.map((x) => (x.kind === 'tool' && x.id === e.toolUseId ? { ...x, result: { isError: e.isError, summary: e.summary } } : x)),
+      };
+    case 'command':
+      return { ...s, commands: upsert(s.commands, (c) => c.id === e.entry.id, e.entry) };
+    case 'file_changed':
+      return { ...s, files: upsert(s.files, (f) => f.path === e.file.path, e.file) };
+    case 'permission_request':
+      return { ...s, permissions: upsert(s.permissions, (p) => p.id === e.request.id, e.request) };
+    case 'permission_resolved':
+    case 'perm_answered':
+      return { ...s, permissions: s.permissions.filter((p) => p.id !== e.id) };
+    case 'usage':
+      return { ...s, usage: e.usage };
+    case 'result':
+      return { ...s, items: [...s.items, { kind: 'result', id: `r${++seq}`, ok: e.ok, text: e.text, costUsd: e.costUsd, durationMs: e.durationMs }] };
+    case 'error':
+    case 'local_error':
+      return { ...s, items: [...s.items, { kind: 'error', id: `e${++seq}`, message: e.message }] };
+    case 'cleared':
+      return { ...initialState, usage: s.usage };
+    case 'alert':
+      return s;
+  }
+}

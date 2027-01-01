@@ -1,0 +1,318 @@
+import { createContext, useContext } from 'react';
+import type { Language } from '../../shared/ipc';
+
+const en = {
+  appName: 'Archangel',
+  tabMain: 'Main',
+  tabSettings: 'Settings',
+  skipIntroHint: 'Click to skip',
+
+  // usage / left panel
+  usageTitle: 'Usage limits',
+  usageFiveHour: '5-hour window',
+  usageWeekly: 'Weekly window',
+  usageUsed: 'used',
+  usageResets: 'Resets',
+  usageUnavailable: 'unavailable',
+  usageRefresh: 'Refresh usage',
+  usageRefreshing: 'Refreshing…',
+  usageUpdated: 'Updated {time}',
+  usageSourceApi: 'from Claude Code usage report',
+  usageSourceEvent: 'from rate-limit event',
+  usageNever: 'Not reported yet',
+  relIn: 'in {d}',
+  relAgo: '{d} ago',
+  relNow: 'now',
+  unitD: '{n}d',
+  unitH: '{n}h',
+  unitM: '{n}m',
+  sessionTitle: 'Session',
+  sessionState: 'State',
+  stateIdle: 'Idle',
+  stateStarting: 'Starting',
+  stateRunning: 'Running',
+  sessionModel: 'Model',
+  sessionVersion: 'Claude Code',
+  sessionPath: 'Executable',
+  sessionCwd: 'Folder',
+  sessionNone: 'No session yet. Send a prompt to start one.',
+  versionUnknown: 'version unknown',
+
+  // chat
+  chatTitle: 'Conversation',
+  folderLabel: 'Project folder',
+  folderNone: 'No folder chosen',
+  folderChoose: 'Choose folder',
+  folderConfirmSwitch: 'Switching folders ends the current chat. Continue?',
+  folderRequired: 'Choose a project folder before sending a prompt.',
+  newChat: 'New chat',
+  newChatConfirm: 'Start a new chat? The current conversation, command log and file list will be cleared.',
+  promptPlaceholder: 'Ask Claude… (Enter to send, Shift+Enter for a new line)',
+  promptLabel: 'Prompt',
+  send: 'Send',
+  stop: 'Stop',
+  you: 'You',
+  claude: 'Claude',
+  chatEmpty: 'Pick a project folder and describe what you want done.',
+  toolRunning: 'running',
+  toolOk: 'done',
+  toolError: 'error',
+  turnDone: 'Turn finished',
+  turnFailed: 'Turn failed',
+  errorLabel: 'Error',
+  sendFailed: 'Could not send: {msg}',
+
+  // permissions
+  permTitle: 'Claude wants to use {tool}',
+  permQueued: '{n} more waiting',
+  permAllow: 'Allow',
+  permDeny: 'Deny',
+  permCommand: 'Command',
+  permFile: 'File',
+  permInput: 'Full input',
+
+  // command log
+  logTitle: 'Command log',
+  logEmpty: 'Commands Claude runs will appear here.',
+  logRunning: 'running',
+  logExit: 'exit {code}',
+  logFailed: 'failed',
+  logInterrupted: 'interrupted',
+  logDenied: 'denied',
+  logNoOutput: 'no output',
+  logStdout: 'stdout',
+  logStderr: 'stderr',
+  logToggle: 'Show or hide output',
+
+  // files
+  filesTitle: 'Changed files',
+  filesEmpty: 'Files Claude edits in this session will appear here.',
+  filesNote: 'Changes made by shell commands are not tracked.',
+  kindCreated: 'new',
+  kindModified: 'edited',
+  kindDeleted: 'deleted',
+  diffTitle: 'Diff',
+  diffClose: 'Close',
+  diffLoading: 'Loading diff…',
+  diffMissing: 'No diff is available for this file.',
+  diffNoChanges: 'No textual changes.',
+  additions: '{n} added lines',
+  deletions: '{n} removed lines',
+
+  // settings
+  settingsTitle: 'Settings',
+  secAppearance: 'Appearance',
+  secLanguage: 'Language',
+  secNotifications: 'Notifications',
+  secSound: 'Sound',
+  secClaude: 'Claude Code',
+  language: 'Interface language',
+  theme: 'Theme',
+  themeDark: 'Night',
+  themeLight: 'Dawn',
+  skipIntro: 'Skip the intro animation on launch',
+  notifTaskFinished: 'Task finished',
+  notifPermission: 'Permission needed',
+  notifError: 'Error',
+  notifHint: 'Shows a Windows notification for each enabled event.',
+  soundEnabled: 'Play a sound with notifications',
+  soundChoice: 'Sound',
+  soundChime: 'Chime',
+  soundHarp: 'Harp',
+  soundBell: 'Bell',
+  soundCustom: 'My own file',
+  soundPick: 'Choose mp3 or wav',
+  soundNoFile: 'No file chosen',
+  soundUnreadable: 'The sound file could not be read.',
+  volume: 'Volume',
+  preview: 'Preview',
+  defaultFolder: 'Default project folder',
+  clear: 'Clear',
+  model: 'Model',
+  modelHint: 'Leave empty to use Claude Code’s default, or type an alias such as opus, sonnet or haiku, or a full model id.',
+  modelDefault: 'Claude Code default',
+  permissionMode: 'Permission mode',
+  pmDefault: 'Ask',
+  pmDefaultHelp: 'Ask before each tool that needs permission.',
+  pmAcceptEdits: 'Accept edits',
+  pmAcceptEditsHelp: 'File edits are allowed automatically; other tools still ask.',
+  pmPlan: 'Plan',
+  pmPlanHelp: 'Claude plans and reads only; nothing is changed.',
+  pmBypass: 'Bypass permissions',
+  pmBypassHelp: 'Every tool runs without asking. Use only in folders you trust.',
+  settingsSaved: 'Changes are saved automatically.',
+  saveFailed: 'Could not save settings: {msg}',
+} as const;
+
+export type Key = keyof typeof en;
+type Dict = Record<Key, string>;
+
+const ru: Dict = {
+  appName: 'Archangel',
+  tabMain: 'Главная',
+  tabSettings: 'Настройки',
+  skipIntroHint: 'Нажмите, чтобы пропустить',
+
+  usageTitle: 'Лимиты использования',
+  usageFiveHour: 'Окно 5 часов',
+  usageWeekly: 'Недельное окно',
+  usageUsed: 'использовано',
+  usageResets: 'Сброс',
+  usageUnavailable: 'недоступно',
+  usageRefresh: 'Обновить данные',
+  usageRefreshing: 'Обновление…',
+  usageUpdated: 'Обновлено {time}',
+  usageSourceApi: 'из отчёта Claude Code',
+  usageSourceEvent: 'из события лимита',
+  usageNever: 'Данных пока нет',
+  relIn: 'через {d}',
+  relAgo: '{d} назад',
+  relNow: 'сейчас',
+  unitD: '{n} д',
+  unitH: '{n} ч',
+  unitM: '{n} мин',
+  sessionTitle: 'Сеанс',
+  sessionState: 'Состояние',
+  stateIdle: 'Ожидание',
+  stateStarting: 'Запуск',
+  stateRunning: 'Работает',
+  sessionModel: 'Модель',
+  sessionVersion: 'Claude Code',
+  sessionPath: 'Программа',
+  sessionCwd: 'Папка',
+  sessionNone: 'Сеанса нет. Отправьте запрос, чтобы начать.',
+  versionUnknown: 'версия неизвестна',
+
+  chatTitle: 'Диалог',
+  folderLabel: 'Папка проекта',
+  folderNone: 'Папка не выбрана',
+  folderChoose: 'Выбрать папку',
+  folderConfirmSwitch: 'Смена папки завершит текущий диалог. Продолжить?',
+  folderRequired: 'Выберите папку проекта перед отправкой запроса.',
+  newChat: 'Новый диалог',
+  newChatConfirm: 'Начать новый диалог? Текущий разговор, журнал команд и список файлов будут очищены.',
+  promptPlaceholder: 'Спросите Claude… (Enter — отправить, Shift+Enter — новая строка)',
+  promptLabel: 'Запрос',
+  send: 'Отправить',
+  stop: 'Стоп',
+  you: 'Вы',
+  claude: 'Claude',
+  chatEmpty: 'Выберите папку проекта и опишите задачу.',
+  toolRunning: 'выполняется',
+  toolOk: 'готово',
+  toolError: 'ошибка',
+  turnDone: 'Ход завершён',
+  turnFailed: 'Ход завершился ошибкой',
+  errorLabel: 'Ошибка',
+  sendFailed: 'Не удалось отправить: {msg}',
+
+  permTitle: 'Claude хочет использовать {tool}',
+  permQueued: 'ещё ожидают: {n}',
+  permAllow: 'Разрешить',
+  permDeny: 'Запретить',
+  permCommand: 'Команда',
+  permFile: 'Файл',
+  permInput: 'Все параметры',
+
+  logTitle: 'Журнал команд',
+  logEmpty: 'Здесь появятся команды, которые запускает Claude.',
+  logRunning: 'выполняется',
+  logExit: 'код {code}',
+  logFailed: 'ошибка',
+  logInterrupted: 'прервано',
+  logDenied: 'запрещено',
+  logNoOutput: 'нет вывода',
+  logStdout: 'stdout',
+  logStderr: 'stderr',
+  logToggle: 'Показать или скрыть вывод',
+
+  filesTitle: 'Изменённые файлы',
+  filesEmpty: 'Здесь появятся файлы, которые Claude изменит в этом сеансе.',
+  filesNote: 'Изменения, сделанные командами оболочки, не отслеживаются.',
+  kindCreated: 'новый',
+  kindModified: 'изменён',
+  kindDeleted: 'удалён',
+  diffTitle: 'Изменения',
+  diffClose: 'Закрыть',
+  diffLoading: 'Загрузка изменений…',
+  diffMissing: 'Для этого файла нет данных об изменениях.',
+  diffNoChanges: 'Текстовых изменений нет.',
+  additions: 'добавлено строк: {n}',
+  deletions: 'удалено строк: {n}',
+
+  settingsTitle: 'Настройки',
+  secAppearance: 'Оформление',
+  secLanguage: 'Язык',
+  secNotifications: 'Уведомления',
+  secSound: 'Звук',
+  secClaude: 'Claude Code',
+  language: 'Язык интерфейса',
+  theme: 'Тема',
+  themeDark: 'Ночь',
+  themeLight: 'Рассвет',
+  skipIntro: 'Пропускать вступительную анимацию',
+  notifTaskFinished: 'Задача завершена',
+  notifPermission: 'Нужно разрешение',
+  notifError: 'Ошибка',
+  notifHint: 'Показывает уведомление Windows для каждого включённого события.',
+  soundEnabled: 'Проигрывать звук при уведомлениях',
+  soundChoice: 'Звук',
+  soundChime: 'Колокольчик',
+  soundHarp: 'Арфа',
+  soundBell: 'Колокол',
+  soundCustom: 'Свой файл',
+  soundPick: 'Выбрать mp3 или wav',
+  soundNoFile: 'Файл не выбран',
+  soundUnreadable: 'Не удалось прочитать звуковой файл.',
+  volume: 'Громкость',
+  preview: 'Прослушать',
+  defaultFolder: 'Папка проекта по умолчанию',
+  clear: 'Очистить',
+  model: 'Модель',
+  modelHint: 'Оставьте пустым, чтобы использовать модель Claude Code по умолчанию, или введите псевдоним (opus, sonnet, haiku) или полный id модели.',
+  modelDefault: 'По умолчанию Claude Code',
+  permissionMode: 'Режим разрешений',
+  pmDefault: 'Спрашивать',
+  pmDefaultHelp: 'Спрашивать перед каждым инструментом, которому нужно разрешение.',
+  pmAcceptEdits: 'Принимать правки',
+  pmAcceptEditsHelp: 'Правки файлов разрешены автоматически; для остального — запрос.',
+  pmPlan: 'План',
+  pmPlanHelp: 'Claude только читает и планирует, ничего не меняя.',
+  pmBypass: 'Без запросов',
+  pmBypassHelp: 'Все инструменты работают без вопросов. Только для доверенных папок.',
+  settingsSaved: 'Изменения сохраняются автоматически.',
+  saveFailed: 'Не удалось сохранить настройки: {msg}',
+};
+
+const dicts: Record<Language, Dict> = { en, ru };
+
+export type T = (key: Key, vars?: Record<string, string | number>) => string;
+
+export function makeT(lang: Language): T {
+  const d = dicts[lang];
+  return (key, vars) => {
+    let s = d[key];
+    if (vars) for (const k in vars) s = s.replaceAll(`{${k}}`, String(vars[k]));
+    return s;
+  };
+}
+
+export const I18n = createContext<{ t: T; lang: Language }>({ t: makeT('en'), lang: 'en' });
+export const useT = () => useContext(I18n);
+
+/** "2h 14m" style duration for ms >= 0. */
+export function formatDuration(t: T, ms: number): string {
+  const mins = Math.round(ms / 60000);
+  const d = Math.floor(mins / 1440), h = Math.floor((mins % 1440) / 60), m = mins % 60;
+  const parts: string[] = [];
+  if (d) parts.push(t('unitD', { n: d }));
+  if (h) parts.push(t('unitH', { n: h }));
+  if (!d && (m || !h)) parts.push(t('unitM', { n: m }));
+  return parts.join(' ');
+}
+
+export function relative(t: T, target: number, now: number): string {
+  const diff = target - now;
+  if (Math.abs(diff) < 60000) return t('relNow');
+  return diff > 0 ? t('relIn', { d: formatDuration(t, diff) }) : t('relAgo', { d: formatDuration(t, -diff) });
+}

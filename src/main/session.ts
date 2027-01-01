@@ -1,0 +1,452 @@
+import {
+  query,
+  type CanUseTool,
+  type HookCallback,
+  type PermissionResult,
+  type Query,
+  type SDKMessage,
+  type SDKUserMessage,
+} from '@anthropic-ai/claude-agent-sdk';
+import { randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { statSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { isAbsolute, relative, resolve } from 'node:path';
+import type { AgentEvent, CommandEntry, FileDiff, SendPromptArgs, Settings, UsageSnapshot } from '../shared/ipc';
+import { buildEnv, CLAUDE_NOT_FOUND, claudeVersion, findClaude } from './claude';
+import { log } from './log';
+import { diffStats, fileKind, INTERRUPTED, parseExitCode, unavailableUsage, unifiedDiff, usageFromApi, usageFromRateLimit } from './pure';
+
+const FILE_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
+const DENY_MESSAGE = 'Denied by user in Archangel';
+// shortcut: command output is capped per stream to keep IPC light; raise if users need full logs.
+const OUT_CAP = 200_000;
+
+const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));
+const cap = (s: unknown) => (typeof s === 'string' ? (s.length > OUT_CAP ? s.slice(0, OUT_CAP) + '\n…[truncated]' : s) : '');
+const key = (p: string) => (process.platform === 'win32' ? resolve(p).toLowerCase() : resolve(p));
+const isDir = (p: string) => { try { return statSync(p).isDirectory(); } catch { return false; } };
+const readOrNull = (p: string) => readFile(p, 'utf8').catch(() => null);
+
+function withTimeout<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
+  return new Promise((res, rej) => {
+    const t = setTimeout(() => rej(new Error(`${what} timed out after ${ms / 1000}s`)), ms);
+    p.then((v) => { clearTimeout(t); res(v); }, (e) => { clearTimeout(t); rej(e); });
+  });
+}
+
+/** Streaming-input prompt: an async iterable that yields user messages as they are pushed. */
+class Inbox implements AsyncIterable<SDKUserMessage> {
+  private items: SDKUserMessage[] = [];
+  private wake?: () => void;
+  private done = false;
+  push(m: SDKUserMessage) { this.items.push(m); this.wake?.(); }
+  end() { this.done = true; this.wake?.(); }
+  async *[Symbol.asyncIterator]() {
+    for (;;) {
+      if (this.items.length) { yield this.items.shift()!; continue; }
+      if (this.done) return;
+      await new Promise<void>((r) => (this.wake = r));
+      this.wake = undefined;
+    }
+  }
+}
+
+interface Live { q: Query; inbox: Inbox; cwd: string; claudePath: string; }
+interface Tracked { path: string; rel: string; before: string | null; emitted: boolean; }
+type Finish = (allow: boolean, byUser: boolean) => void;
+
+export class Session {
+  private live: Live | null = null;
+  private running = false;
+  private initSeen = false;
+  private stderrTail = '';
+  private pending = new Map<string, Finish>();
+  private commands = new Map<string, CommandEntry>();
+  private deniedToolUses = new Set<string>();
+  private files = new Map<string, Tracked>();
+  private texts = new Map<string, string>();
+  private streamMsgId = '';
+  private usage: UsageSnapshot = unavailableUsage('not reported yet');
+  private usageInFlight?: Promise<UsageSnapshot>;
+
+  private emit: (e: AgentEvent) => void;
+  private settings: () => Settings;
+  private interrupted = false;
+
+  constructor(emit: (e: AgentEvent) => void, settings: () => Settings) {
+    this.emit = emit;
+    this.settings = settings;
+  }
+
+  // ---------- public API ----------
+
+  async sendPrompt(args: SendPromptArgs): Promise<void> {
+    const prompt = args?.prompt;
+    const cwd = args?.cwd;
+    if (typeof prompt !== 'string' || !prompt.trim()) throw new Error('The prompt is empty.');
+    if (typeof cwd !== 'string' || !isAbsolute(cwd) || !isDir(cwd)) throw new Error(`Project folder does not exist: ${cwd}`);
+    if (this.running) throw new Error('A turn is already running. Stop it or wait for it to finish.');
+    if (this.live && key(cwd) !== key(this.live.cwd)) {
+      throw new Error(`This chat runs in ${this.live.cwd}. Start a new chat to use another folder.`);
+    }
+    if (!this.live) this.start(resolve(cwd));
+    this.running = true;
+    this.emit({ type: 'user_message', id: randomUUID(), text: prompt });
+    this.emit({ type: 'state', state: 'running' });
+    this.live!.inbox.push({ type: 'user', message: { role: 'user', content: prompt }, parent_tool_use_id: null });
+  }
+
+  async stop(): Promise<void> {
+    const live = this.live;
+    if (!live) return;
+    this.interrupted = this.running;
+    for (const f of [...this.pending.values()]) f(false, false);
+    for (const e of this.commands.values()) if (e.status === 'running') this.setCmd(e.id, undefined, { status: 'interrupted' });
+    await live.q.interrupt().catch((e) => log('interrupt failed', msg(e)));
+  }
+
+  async newSession(): Promise<void> {
+    const live = this.live;
+    this.live = null;
+    for (const f of [...this.pending.values()]) f(false, false);
+    if (live) { live.inbox.end(); live.q.close(); }
+    this.running = false;
+    this.interrupted = false;
+    this.initSeen = false;
+    this.commands.clear();
+    this.deniedToolUses.clear();
+    this.files.clear();
+    this.texts.clear();
+    this.emit({ type: 'cleared' });
+    this.emit({ type: 'state', state: 'idle' });
+  }
+
+  async respondPermission(id: string, decision: 'allow' | 'deny'): Promise<void> {
+    this.pending.get(id)?.(decision === 'allow', true);
+  }
+
+  /** Only files Claude edited in this session can be read (security boundary). */
+  async getFileDiff(path: string): Promise<FileDiff | null> {
+    const t = typeof path === 'string' ? this.files.get(key(path)) : undefined;
+    if (!t) return null;
+    const after = await readOrNull(t.path);
+    return { path: t.path, before: t.before, after, unified: unifiedDiff(t.rel, t.before, after) };
+  }
+
+  applySettings(prev: Settings, next: Settings) {
+    const q = this.live?.q;
+    if (!q) return;
+    if (prev.permissionMode !== next.permissionMode) {
+      q.setPermissionMode(next.permissionMode).catch((e) => this.emit({ type: 'error', message: `Could not change permission mode: ${msg(e)}` }));
+    }
+    if (prev.model !== next.model) {
+      q.setModel(next.model || undefined).catch((e) => this.emit({ type: 'error', message: `Could not change model: ${msg(e)}` }));
+    }
+  }
+
+  refreshUsage(): Promise<UsageSnapshot> {
+    this.usageInFlight ??= this.fetchUsage().finally(() => (this.usageInFlight = undefined));
+    return this.usageInFlight;
+  }
+
+  dispose() { this.live?.inbox.end(); this.live?.q.close(); this.live = null; }
+
+  // ---------- session lifecycle ----------
+
+  private start(cwd: string) {
+    const claudePath = findClaude();
+    if (!claudePath) {
+      this.emit({ type: 'error', message: CLAUDE_NOT_FOUND });
+      throw new Error(CLAUDE_NOT_FOUND);
+    }
+    const s = this.settings();
+    const inbox = new Inbox();
+    this.stderrTail = '';
+    const q = query({
+      prompt: inbox,
+      options: {
+        cwd,
+        pathToClaudeCodeExecutable: claudePath,
+        env: buildEnv(),
+        includePartialMessages: true,
+        permissionMode: s.permissionMode,
+        // Lets the user switch to bypassPermissions in Settings mid-session; the mode is only used if they pick it.
+        allowDangerouslySkipPermissions: true,
+        ...(s.model ? { model: s.model } : {}),
+        // Same as the SDK default (all sources), stated so the user's settings and CLAUDE.md always apply.
+        settingSources: ['user', 'project', 'local'],
+        canUseTool: this.canUseTool,
+        hooks: {
+          PreToolUse: [{ matcher: 'Edit|Write|MultiEdit|NotebookEdit', hooks: [this.preHook] }],
+          PostToolUse: [{ hooks: [this.postHook] }],
+          PostToolUseFailure: [{ hooks: [this.failHook] }],
+        },
+        stderr: (d) => { this.stderrTail = (this.stderrTail + d).slice(-1500); log('[claude stderr]', d.trimEnd()); },
+      },
+    });
+    this.live = { q, inbox, cwd, claudePath };
+    this.emit({ type: 'state', state: 'starting' });
+    void this.pump(this.live);
+  }
+
+  private async pump(live: Live) {
+    let failure: string | null = null;
+    try {
+      for await (const m of live.q) this.handle(m, live);
+      failure = 'Claude Code session ended unexpectedly.';
+    } catch (e) {
+      failure = `Claude Code stopped: ${msg(e)}`;
+    } finally {
+      if (this.live === live) {
+        const tail = this.stderrTail.trim();
+        this.live = null;
+        this.running = false;
+        this.initSeen = false;
+        for (const f of [...this.pending.values()]) f(false, false);
+        // The SDK's own error usually quotes stderr already; add our tail only when it does not.
+        this.emit({ type: 'error', message: failure + (tail && !/stderr/i.test(failure ?? '') ? `\n${tail}` : '') });
+        this.emit({ type: 'state', state: 'idle' });
+      }
+    }
+  }
+
+  private handle(m: SDKMessage, live: Live) {
+    if (m.type !== 'stream_event') log('[sdk]', m.type, 'subtype' in m ? m.subtype : '');
+    switch (m.type) {
+      case 'system':
+        if (m.subtype === 'init') {
+          const first = !this.initSeen;
+          this.initSeen = true;
+          void (async () => {
+            const claudeVer = m.claude_code_version || (await claudeVersion(live.claudePath));
+            this.emit({ type: 'session', sessionId: m.session_id, model: m.model, cwd: m.cwd, claudePath: live.claudePath, claudeVersion: claudeVer });
+          })();
+          if (first) void this.refreshUsage();
+        }
+        break;
+      case 'stream_event': {
+        if (m.parent_tool_use_id) break; // subagent internals are not streamed into the chat
+        const ev = m.event;
+        if (ev.type === 'message_start') this.streamMsgId = ev.message.id;
+        else if (ev.type === 'content_block_delta' && ev.delta.type === 'text_delta') {
+          this.emit({ type: 'text_delta', messageId: this.streamMsgId, text: ev.delta.text });
+        }
+        break;
+      }
+      case 'assistant': {
+        const id = m.message.id;
+        for (const b of m.message.content) {
+          if (b.type === 'text' && !m.parent_tool_use_id) {
+            // Each streamed assistant frame usually carries one block of the message; join them per message id.
+            const prev = this.texts.get(id);
+            const text = prev ? `${prev}\n\n${b.text}` : b.text;
+            this.texts.set(id, text);
+            this.emit({ type: 'assistant_text', messageId: id, text });
+          } else if (b.type === 'tool_use') {
+            const input = (b.input ?? {}) as Record<string, unknown>;
+            this.emit({ type: 'tool_use', messageId: id, toolUseId: b.id, name: b.name, input });
+            if (b.name === 'Bash' && !this.commands.has(b.id)) this.setCmd(b.id, input, {});
+          }
+        }
+        break;
+      }
+      case 'user': {
+        const content = m.message.content;
+        if (!Array.isArray(content)) break;
+        for (const b of content as any[]) {
+          if (b?.type !== 'tool_result') continue;
+          const text = typeof b.content === 'string'
+            ? b.content
+            : Array.isArray(b.content) ? b.content.filter((c: any) => c?.type === 'text').map((c: any) => c.text).join('\n') : '';
+          this.emit({ type: 'tool_result', toolUseId: b.tool_use_id, isError: !!b.is_error, summary: text.slice(0, 300) });
+          this.commandFromResult(b.tool_use_id, !!b.is_error, text, m.tool_use_result);
+        }
+        break;
+      }
+      case 'result': {
+        this.running = false;
+        const ok = m.subtype === 'success' && !m.is_error;
+        const text = this.interrupted && !ok ? INTERRUPTED : m.subtype === 'success' ? m.result : m.errors?.join('\n') || m.subtype;
+        this.interrupted = false;
+        this.emit({ type: 'result', ok, text, costUsd: m.total_cost_usd ?? null, durationMs: m.duration_ms ?? null });
+        this.emit({ type: 'state', state: 'idle' });
+        void this.refreshUsage();
+        break;
+      }
+      case 'rate_limit_event': {
+        const next = usageFromRateLimit(this.usage, m.rate_limit_info);
+        if (next) { this.usage = next; this.emit({ type: 'usage', usage: next }); }
+        break;
+      }
+    }
+  }
+
+  // ---------- permissions ----------
+
+  private canUseTool: CanUseTool = (toolName, input, opts) =>
+    new Promise<PermissionResult>((resolvePerm) => {
+      const id = randomUUID();
+      const onAbort = () => finish(false, false);
+      const finish: Finish = (allow, byUser) => {
+        if (!this.pending.delete(id)) return;
+        opts.signal.removeEventListener('abort', onAbort);
+        if (!allow && byUser && toolName === 'Bash') {
+          this.deniedToolUses.add(opts.toolUseID);
+          this.setCmd(opts.toolUseID, input, { status: 'denied' });
+        }
+        resolvePerm(allow ? { behavior: 'allow', updatedInput: input } : { behavior: 'deny', message: DENY_MESSAGE });
+        this.emit({ type: 'permission_resolved', id });
+      };
+      if (opts.signal.aborted) return resolvePerm({ behavior: 'deny', message: DENY_MESSAGE });
+      opts.signal.addEventListener('abort', onAbort);
+      this.pending.set(id, finish);
+      const description = opts.description ?? opts.decisionReason ?? (opts.blockedPath ? `Path: ${opts.blockedPath}` : null);
+      this.emit({
+        type: 'permission_request',
+        request: { id, toolName, input, title: opts.title ?? opts.displayName ?? null, description },
+      });
+    });
+
+  // ---------- command log ----------
+
+  private setCmd(id: string, input: Record<string, unknown> | undefined, patch: Partial<CommandEntry>) {
+    let e = this.commands.get(id);
+    if (!e) {
+      e = {
+        id,
+        command: String(input?.command ?? ''),
+        description: typeof input?.description === 'string' ? input.description : null,
+        startedAt: Date.now(),
+        status: this.deniedToolUses.has(id) ? 'denied' : 'running',
+        stdout: '',
+        stderr: '',
+        exitCode: null,
+      };
+      this.commands.set(id, e);
+    }
+    Object.assign(e, patch);
+    this.emit({ type: 'command', entry: { ...e } });
+  }
+
+  /** Fallback when no hook updated the entry: use the tool_result (structured BashOutput if present). */
+  private commandFromResult(id: string, isError: boolean, text: string, structured: unknown) {
+    const e = this.commands.get(id);
+    if (!e || e.status !== 'running') return;
+    const r = structured as { stdout?: unknown; stderr?: unknown; interrupted?: unknown } | undefined;
+    if (!isError && r && typeof r.stdout === 'string') {
+      this.setCmd(id, undefined, { status: r.interrupted ? 'interrupted' : 'done', exitCode: r.interrupted ? null : 0, stdout: cap(r.stdout), stderr: cap(r.stderr) });
+    } else if (isError) {
+      this.setCmd(id, undefined, { status: 'failed', exitCode: parseExitCode(text), stderr: cap(text) });
+    } else {
+      this.setCmd(id, undefined, { status: 'done', exitCode: 0, stdout: cap(text) });
+    }
+  }
+
+  // ---------- hooks ----------
+
+  private filePath(input: any): string | null {
+    const p = input?.tool_input?.file_path ?? input?.tool_input?.notebook_path;
+    if (typeof p !== 'string' || !p) return null;
+    return resolve(this.live?.cwd ?? input.cwd ?? homedir(), p);
+  }
+
+  private preHook: HookCallback = async (input) => {
+    if (input.hook_event_name === 'PreToolUse' && FILE_TOOLS.has(input.tool_name)) {
+      const p = this.filePath(input);
+      if (p && !this.files.has(key(p))) {
+        const cwd = this.live?.cwd ?? input.cwd;
+        const rel = relative(cwd, p);
+        this.files.set(key(p), { path: p, rel: !rel || rel.startsWith('..') || isAbsolute(rel) ? p : rel, before: await readOrNull(p), emitted: false });
+      }
+    }
+    return {};
+  };
+
+  private postHook: HookCallback = async (input) => {
+    if (input.hook_event_name !== 'PostToolUse') return {};
+    if (input.tool_name === 'Bash') {
+      const r = (input.tool_response ?? {}) as { stdout?: unknown; stderr?: unknown; interrupted?: unknown };
+      this.setCmd(input.tool_use_id, input.tool_input as Record<string, unknown>, {
+        status: r.interrupted ? 'interrupted' : 'done',
+        exitCode: r.interrupted ? null : 0,
+        stdout: cap(r.stdout),
+        stderr: cap(r.stderr),
+      });
+    } else if (FILE_TOOLS.has(input.tool_name)) {
+      await this.trackAfter(input);
+    }
+    return {};
+  };
+
+  private failHook: HookCallback = async (input) => {
+    if (input.hook_event_name !== 'PostToolUseFailure') return {};
+    if (input.tool_name === 'Bash') {
+      const e = this.commands.get(input.tool_use_id);
+      if (e?.status !== 'denied') {
+        const err = String(input.error ?? '');
+        this.setCmd(input.tool_use_id, input.tool_input as Record<string, unknown>, {
+          status: input.is_interrupt ? 'interrupted' : 'failed',
+          exitCode: parseExitCode(err),
+          stderr: e?.stderr || cap(err),
+        });
+      }
+    } else if (FILE_TOOLS.has(input.tool_name)) {
+      await this.trackAfter(input);
+    }
+    return {};
+  };
+
+  private async trackAfter(input: unknown) {
+    const p = this.filePath(input);
+    const t = p ? this.files.get(key(p)) : undefined;
+    if (!t) return;
+    const after = await readOrNull(t.path);
+    if (after === t.before && !t.emitted) return; // nothing changed yet (e.g. failed edit)
+    t.emitted = true;
+    const { additions, deletions } = diffStats(t.before, after);
+    this.emit({ type: 'file_changed', file: { path: t.path, relPath: t.rel, kind: fileKind(t.before, after), additions, deletions, updatedAt: Date.now() } });
+  }
+
+  // ---------- usage ----------
+
+  private async fetchUsage(): Promise<UsageSnapshot> {
+    let snap: UsageSnapshot;
+    try {
+      const r = this.live
+        ? await withTimeout(this.live.q.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true }), 30_000, 'Usage request')
+        : await this.controlUsage();
+      snap = usageFromApi(r);
+    } catch (e) {
+      snap = unavailableUsage(msg(e));
+    }
+    this.usage = snap;
+    this.emit({ type: 'usage', usage: snap });
+    return snap;
+  }
+
+  /** A control-only session: streaming input that never sends a prompt, so no model call is made. */
+  private async controlUsage() {
+    const claudePath = findClaude();
+    if (!claudePath) throw new Error(CLAUDE_NOT_FOUND);
+    const dir = this.settings().defaultProjectDir;
+    const inbox = new Inbox();
+    const q = query({
+      prompt: inbox,
+      options: {
+        cwd: dir && isDir(dir) ? dir : homedir(),
+        pathToClaudeCodeExecutable: claudePath,
+        env: buildEnv(),
+        settingSources: ['user'], // login/config only; no project hooks for a background probe
+        stderr: (d) => log('[usage stderr]', d.trimEnd()),
+      },
+    });
+    void (async () => { try { for await (const _ of q) { /* drain */ } } catch { /* closed */ } })();
+    try {
+      return await withTimeout(q.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true }), 45_000, 'Usage request');
+    } finally {
+      inbox.end();
+      q.close();
+    }
+  }
+}
