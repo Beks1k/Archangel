@@ -31,7 +31,7 @@ export function Emblem({ size = 64, className, title }: { size?: number; classNa
   const id = useId().replace(/:/g, '');
   const g = `ae-gold-${id}`, f = `ae-feather-${id}`, glow = `ae-glow-${id}`;
   const wing = (
-    <g>
+    <g className="ae-wing">
       {PRIMARIES.map(([x, y, a, l, w], i) => (
         <path key={`p${i}`} d={feather(l, w)} transform={`translate(${x} ${y}) rotate(${-a})`} fill={`url(#${f})`} stroke={`url(#${g})`} strokeWidth="1.1" />
       ))}
@@ -67,18 +67,31 @@ export function Emblem({ size = 64, className, title }: { size?: number; classNa
           <stop offset="1" stopColor="#F7E3A6" stopOpacity="0" />
         </radialGradient>
       </defs>
-      <circle cx="100" cy="86" r="34" fill={`url(#${glow})`} />
+      <circle className="ae-glow" cx="100" cy="86" r="34" fill={`url(#${glow})`} />
       {wing}
       <g transform="translate(200 0) scale(-1 1)">{wing}</g>
       {/* halo */}
-      <ellipse cx="100" cy="36" rx="24" ry="7.5" fill="none" stroke={`url(#${g})`} strokeWidth="3.2" />
+      <ellipse className="ae-halo" cx="100" cy="36" rx="24" ry="7.5" fill="none" stroke={`url(#${g})`} strokeWidth="3.2" />
       {/* sword: blade, fuller, guard, grip */}
       <path d="M100 96 L106 104 L104.5 176 L100 190 L95.5 176 L94 104 Z" fill={`url(#${g})`} />
       <path d="M100 106 L100 174" stroke="#7A5616" strokeWidth="1.2" strokeLinecap="round" />
       <path d="M78 96 Q100 88 122 96 L122 100 Q100 93 78 100 Z" fill={`url(#${g})`} />
       <rect x="97.2" y="66" width="5.6" height="25" rx="2" fill={`url(#${g})`} />
       {/* four-point star pommel */}
-      <path d="M100 44 L103.5 56.5 L116 60 L103.5 63.5 L100 76 L96.5 63.5 L84 60 L96.5 56.5 Z" fill="#FBEFC6" stroke={`url(#${g})`} strokeWidth="1" />
+      <path className="ae-star" d="M100 44 L103.5 56.5 L116 60 L103.5 63.5 L100 76 L96.5 63.5 L84 60 L96.5 56.5 Z" fill="#FBEFC6" stroke={`url(#${g})`} strokeWidth="1" />
+    </svg>
+  );
+}
+
+/** Large, flat silhouette of one wing (left; mirror with `mirrored`) for faint background decoration. */
+export function WingSilhouette({ className, mirrored }: { className?: string; mirrored?: boolean }) {
+  return (
+    <svg className={className} viewBox="0 0 105 135" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+      <g transform={mirrored ? 'translate(105 0) scale(-1 1)' : undefined} fill="currentColor">
+        {[...PRIMARIES, ...COVERTS].map(([x, y, a, l, w], i) => (
+          <path key={i} d={feather(l, w)} transform={`translate(${x} ${y}) rotate(${-a})`} opacity={i < PRIMARIES.length ? 0.55 : 0.9} />
+        ))}
+      </g>
     </svg>
   );
 }

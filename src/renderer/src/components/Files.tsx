@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ChangedFile, FileDiff } from '../../../shared/ipc';
 import { useT, type Key } from '../i18n';
+import { WingSilhouette } from './Emblem';
 
 const KIND: Record<ChangedFile['kind'], Key> = { created: 'kindCreated', modified: 'kindModified', deleted: 'kindDeleted' };
 
@@ -9,6 +10,7 @@ export function FilesPanel({ files, selected, onOpen }: { files: ChangedFile[]; 
   const sorted = [...files].sort((a, b) => b.updatedAt - a.updatedAt);
   return (
     <section className="panel files" aria-labelledby="files-h">
+      <WingSilhouette className="panel-wing right" mirrored />
       <header className="panel-head">
         <h2 id="files-h">{t('filesTitle')}</h2>
         <span className="count">{files.length || ''}</span>

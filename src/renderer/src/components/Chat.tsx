@@ -3,6 +3,7 @@ import type { SessionState } from '../../../shared/ipc';
 import { useT } from '../i18n';
 import type { ChatItem, RetryInfo } from '../store';
 import { Markdown } from './Markdown';
+import { Emblem } from './Emblem';
 
 /** Short human summary of a tool input for the compact tool line. */
 export function toolSubject(name: string, input: Record<string, unknown>): string {
@@ -38,7 +39,7 @@ function Item({ item }: { item: ChatItem }) {
     case 'assistant':
       return (
         <div className={`msg assistant${item.final ? '' : ' streaming'}`}>
-          <div className="who">{t('claude')}</div>
+          <div className="who"><Emblem size={16} className="who-mark" />{t('claude')}</div>
           <div className="bubble"><Markdown text={item.text} />{!item.final && <span className="caret" aria-hidden="true" />}</div>
         </div>
       );

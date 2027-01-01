@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, type RefObject } from 'react';
-import { Emblem } from './Emblem';
+import { Emblem, WingSilhouette } from './Emblem';
 import { useT } from '../i18n';
 
 const HOLD_MS = 2000;
@@ -55,6 +55,7 @@ export function Intro({ targetEmblem, targetTitle, onDone }: {
   return (
     <div className="intro" onClick={finish} aria-label={t('skipIntroHint')} role="presentation">
       <div className="intro-backdrop" ref={backdrop}>
+        <div className="intro-burst" />
         <span className="intro-hint">{t('skipIntroHint')}</span>
       </div>
       <div className="intro-stack">
@@ -67,16 +68,30 @@ export function Intro({ targetEmblem, targetTitle, onDone }: {
   );
 }
 
-/** Deterministic, subtle starfield behind the whole app. */
-export function Starfield() {
-  const stars = useMemo(() => {
+/**
+ * Fixed decorative layer behind the app: nebula + god-rays (CSS), twinkling starfield in three
+ * groups (one animation per group, not per star) and two faint wing silhouettes.
+ */
+export function Backdrop() {
+  const groups = useMemo(() => {
     let x = 7;
     const rnd = () => ((x = (x * 16807) % 2147483647) / 2147483647);
-    return Array.from({ length: 140 }, () => ({ cx: rnd() * 1600, cy: rnd() * 1000, r: 0.4 + rnd() * rnd() * 1.6, o: 0.25 + rnd() * 0.6 }));
+    const stars = Array.from({ length: 170 }, () => ({ cx: rnd() * 1600, cy: rnd() * 1000, r: 0.4 + rnd() * rnd() * 1.8, o: 0.3 + rnd() * 0.7 }));
+    return [0, 1, 2].map((g) => stars.filter((_, i) => i % 3 === g));
   }, []);
   return (
-    <svg className="starfield" viewBox="0 0 1600 1000" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
-      {stars.map((s, i) => <circle key={i} cx={s.cx} cy={s.cy} r={s.r} opacity={s.o} />)}
-    </svg>
+    <div className="backdrop" aria-hidden="true">
+      <div className="nebula" />
+      <div className="rays" />
+      <svg className="starfield" viewBox="0 0 1600 1000" preserveAspectRatio="xMidYMid slice">
+        {groups.map((g, gi) => (
+          <g key={gi} className={`tw tw${gi}`}>
+            {g.map((s, i) => <circle key={i} cx={s.cx} cy={s.cy} r={s.r} opacity={s.o} />)}
+          </g>
+        ))}
+      </svg>
+      <WingSilhouette className="wing-bg left" />
+      <WingSilhouette className="wing-bg right" mirrored />
+    </div>
   );
 }

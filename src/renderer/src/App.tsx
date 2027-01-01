@@ -5,7 +5,7 @@ import { I18n, makeT } from './i18n';
 import { initialState, reducer } from './store';
 import { playSound } from './sound';
 import { Emblem } from './components/Emblem';
-import { Intro, Starfield } from './components/Intro';
+import { Backdrop, Intro } from './components/Intro';
 import { UsagePanel } from './components/UsagePanel';
 import { Chat } from './components/Chat';
 import { CommandLog } from './components/CommandLog';
@@ -103,7 +103,7 @@ export function App({ initial }: { initial: Settings }) {
 
   return (
     <I18n.Provider value={i18n}>
-      <Starfield />
+      <Backdrop />
       <div className={`app${intro ? ' intro-on' : ''}`}>
         <header className="topbar">
           <nav className="tabs" role="tablist" aria-label="Archangel">
@@ -117,7 +117,7 @@ export function App({ initial }: { initial: Settings }) {
             <span className={`state-dot ${s.state}`} aria-hidden="true" />
             <span>{t(s.state === 'idle' ? 'stateIdle' : s.state === 'starting' ? 'stateStarting' : 'stateRunning')}</span>
           </div>
-          <div className="brand" aria-label="Archangel">
+          <div className={"brand" + (s.state !== "idle" ? " active" : "")} aria-label="Archangel">
             <span className="brand-emblem" ref={logoEmblem}><Emblem size={34} /></span>
             <span className="brand-title" ref={logoTitle}>Archangel</span>
           </div>

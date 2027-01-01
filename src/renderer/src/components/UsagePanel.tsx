@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import type { SessionState, UsageSnapshot, UsageWindow } from '../../../shared/ipc';
 import { relative, useT, type Key } from '../i18n';
 import type { SessionInfo } from '../store';
+import { WingSilhouette } from './Emblem';
 
 function useNow(ms = 30000) {
   const [now, setNow] = useState(Date.now());
@@ -15,13 +16,23 @@ function useNow(ms = 30000) {
 function Halo({ pct }: { pct: number | null }) {
   const r = 38, c = 2 * Math.PI * r;
   const v = pct == null ? 0 : Math.max(0, Math.min(100, pct));
-  const hot = v >= 85;
+  const hot = v >= 80;
+  const gid = `halo-${useId().replace(/:/g, '')}`;
   return (
     <svg className={`halo${hot ? ' hot' : ''}`} viewBox="0 0 96 96" width="96" height="96" aria-hidden="true">
+      <defs>
+        <linearGradient id={gid} x1="0" y1="0" x2="1" y2="1">
+          {hot ? (
+            <><stop offset="0" className="rs-h0" /><stop offset="1" className="rs-h1" /></>
+          ) : (
+            <><stop offset="0" className="rs-0" /><stop offset="0.45" className="rs-1" /><stop offset="1" className="rs-2" /></>
+          )}
+        </linearGradient>
+      </defs>
       <circle cx="48" cy="48" r={r + 6} className="halo-outer" />
       <circle cx="48" cy="48" r={r} className={pct == null ? 'halo-track empty' : 'halo-track'} />
       {pct != null && (
-        <circle cx="48" cy="48" r={r} className="halo-fill" strokeDasharray={`${(v / 100) * c} ${c}`} transform="rotate(-90 48 48)" />
+        <circle cx="48" cy="48" r={r} className="halo-fill" stroke={`url(#${gid})`} strokeDasharray={`${(v / 100) * c} ${c}`} transform="rotate(-90 48 48)" />
       )}
     </svg>
   );
@@ -89,6 +100,7 @@ export function UsagePanel({
   };
   return (
     <section className="panel usage-panel" aria-labelledby="usage-h">
+      <WingSilhouette className="panel-wing left" />
       <header className="panel-head">
         <h2 id="usage-h">{t('usageTitle')}</h2>
         <button className="icon-btn" onClick={refresh} disabled={busy} aria-label={t('usageRefresh')} title={t('usageRefresh')}>
