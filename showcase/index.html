@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Archangel — a Windows app for Claude Code</title>
+  <meta name="description" content="Archangel is a Windows desktop app for the Claude Code you already have. See what Claude is doing, what it changed and how much of your limit is left.">
+  <link rel="icon" href="assets/icon.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Alegreya+Sans:ital,wght@0,400;0,500;0,700;1,400&family=Cormorant:ital,wght@0,500;0,600;0,700;1,500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body class="intro-on">
+  <!-- Intro: the same emblem as the app; unfolds, then docks into the top-right brand. Click to skip. -->
+  <div class="intro" id="intro" aria-hidden="true">
+    <div class="intro-rays"></div>
+    <div class="intro-stage">
+      <div class="intro-emblem" id="introEmblem"></div>
+      <div class="intro-word">Archangel</div>
+    </div>
+    <p class="intro-skip" data-i18n="skip">Click to skip</p>
+  </div>
+
+  <div class="sky" aria-hidden="true"></div>
+
+  <header class="nav">
+    <div class="nav-left">
+      <div class="lang" role="group" aria-label="Language">
+        <button type="button" data-lang="en" aria-pressed="true">EN</button>
+        <button type="button" data-lang="ru" aria-pressed="false">RU</button>
+      </div>
+      <a class="nav-link" href="https://github.com/Beks1k/Archangel" data-i18n="source">Source on GitHub</a>
+    </div>
+    <a class="brand" href="#top" aria-label="Archangel">
+      <span class="brand-word">Archangel</span>
+      <span class="brand-emblem" id="brandEmblem"></span>
+    </a>
+  </header>
+
+  <main id="top">
+    <section class="hero">
+      <div class="hero-text">
+        <h1 data-i18n="heroTitle">Watch Claude Code work.</h1>
+        <p class="lede" data-i18n="heroLede">Archangel is a Windows app for the Claude Code you already have. It shows what Claude is doing, what it changed and how much of your limit is left, in one window.</p>
+        <div class="cta-row">
+          <a class="btn-gold" href="https://github.com/Beks1k/Archangel/releases/latest" data-i18n="download">Download for Windows</a>
+          <span class="cta-note" data-i18n="ctaNote">Free and open source. Needs Claude Code installed and signed in.</span>
+        </div>
+      </div>
+      <figure class="hero-shot frame">
+        <img src="assets/main-night.png" data-src-en="assets/main-night.png" data-src-ru="assets/main-ru.png"
+             width="1384" height="861" data-i18n-alt="altMain" alt="Archangel main window with usage limits, a conversation, the command log and changed files">
+      </figure>
+    </section>
+
+    <section class="tour" aria-labelledby="tour-h">
+      <div class="section-head">
+        <h2 id="tour-h" data-i18n="tourTitle">Everything in one window</h2>
+        <p data-i18n="tourLede">Point at a part to see where it lives.</p>
+      </div>
+      <div class="tour-body">
+        <ul class="legend" id="legend">
+          <li><button type="button" data-area="usage"><b data-i18n="usageT">Usage limits</b><span data-i18n="usageD">5-hour and weekly usage with reset times, exactly as Claude Code reports them. Never estimated.</span></button></li>
+          <li><button type="button" data-area="chat"><b data-i18n="chatT">Conversation</b><span data-i18n="chatD">Streaming replies, every tool call in line, a context meter and a model picker.</span></button></li>
+          <li><button type="button" data-area="log"><b data-i18n="logT">Command log</b><span data-i18n="logD">Each shell command with its output, errors and exit code.</span></button></li>
+          <li><button type="button" data-area="files"><b data-i18n="filesT">Changed files</b><span data-i18n="filesD">Every file Claude edited this session. Click one for its diff.</span></button></li>
+          <li><button type="button" data-area="sessions"><b data-i18n="sessionsT">Sessions</b><span data-i18n="sessionsD">Past conversations in this folder. Pick one to continue where you left off.</span></button></li>
+        </ul>
+        <figure class="tour-shot frame" id="tourShot">
+          <img src="assets/main-night.png" data-src-en="assets/main-night.png" data-src-ru="assets/main-ru.png"
+               width="1384" height="861" loading="lazy" data-i18n-alt="altMain" alt="Archangel main window with usage limits, a conversation, the command log and changed files">
+          <span class="hot" data-area="usage" style="--x:0.7%;--y:7.7%;--w:20.4%;--h:44%"></span>
+          <span class="hot" data-area="chat" style="--x:21.9%;--y:7.7%;--w:53.3%;--h:57.3%"></span>
+          <span class="hot" data-area="log" style="--x:21.9%;--y:66.5%;--w:53.3%;--h:32.3%"></span>
+          <span class="hot" data-area="files" style="--x:76%;--y:7.7%;--w:23.2%;--h:91.1%"></span>
+          <span class="hot" data-area="sessions" style="--x:0.7%;--y:74.8%;--w:20.4%;--h:24%"></span>
+        </figure>
+      </div>
+    </section>
+
+    <section class="feature">
+      <figure class="frame"><img src="assets/perm.png" width="1384" height="861" loading="lazy" data-i18n-alt="altPerm" alt="A dialog asking to allow a PowerShell command"></figure>
+      <div class="feature-text">
+        <h2 data-i18n="permT">Nothing runs without you</h2>
+        <p data-i18n="permD">When Claude wants to run a command or edit a file, Archangel shows you exactly what it will do. Allow it or deny it. A notification and a sound tell you when it's waiting, even if the window is in the background.</p>
+      </div>
+    </section>
+
+    <section class="feature flip">
+      <figure class="frame"><img src="assets/diff.png" width="1384" height="861" loading="lazy" data-i18n-alt="altDiff" alt="A diff of notes.js with one line removed and one added"></figure>
+      <div class="feature-text">
+        <h2 data-i18n="diffT">Every change, line by line</h2>
+        <p data-i18n="diffD">Archangel remembers each file as it was before Claude first touched it. Open any changed file to see the full diff since then.</p>
+      </div>
+    </section>
+
+    <section class="feature">
+      <figure class="frame"><img src="assets/slash.png" width="1384" height="861" loading="lazy" data-i18n-alt="altSlash" alt="The slash command menu listing compact, usage, code-review and more"></figure>
+      <div class="feature-text">
+        <h2 data-i18n="slashT">All your commands, one slash away</h2>
+        <p data-i18n="slashD">Type / to see every command your Claude Code accepts, including your skills and plugins. Switch models mid-conversation, and reopen any past session with its full history.</p>
+      </div>
+    </section>
+
+    <section class="themes" aria-labelledby="themes-h">
+      <div class="section-head">
+        <h2 id="themes-h" data-i18n="themesT">Night or Dawn</h2>
+        <p data-i18n="themesD">Drag the line to compare the two themes.</p>
+      </div>
+      <div class="compare frame" id="compare" style="--pos:50%">
+        <img src="assets/main-night.png" width="1384" height="861" loading="lazy" data-i18n-alt="altNight" alt="Archangel in the Night theme">
+        <div class="compare-top"><img src="assets/main-dawn.png" width="1384" height="861" loading="lazy" data-i18n-alt="altDawn" alt="Archangel in the Dawn theme"></div>
+        <input class="compare-range" type="range" min="0" max="100" value="50" data-i18n-aria="compareAria" aria-label="Move between Night and Dawn themes">
+        <span class="compare-line" aria-hidden="true"></span>
+      </div>
+    </section>
+
+    <section class="feature flip">
+      <figure class="frame"><img src="assets/settings-ru.png" width="1384" height="861" loading="lazy" data-i18n-alt="altSettings" alt="Archangel settings in Russian"></figure>
+      <div class="feature-text">
+        <h2 data-i18n="langT">English and Russian</h2>
+        <p data-i18n="langD">The whole interface switches language instantly. Notifications, sounds, default folder, model, permission mode and theme are all in Settings, and they stay put after a restart.</p>
+      </div>
+    </section>
+
+    <section class="get" id="download" aria-labelledby="get-h">
+      <h2 id="get-h" data-i18n="getT">Get started</h2>
+      <ol class="steps">
+        <li><b data-i18n="s1T">Install Claude Code</b><span data-i18n="s1D">Follow Anthropic's setup guide, then check that claude -p "say hi" answers in a terminal.</span></li>
+        <li><b data-i18n="s2T">Run the installer</b><span data-i18n="s2D">Download Archangel-Setup.exe. If SmartScreen warns you, choose More info, then Run anyway.</span></li>
+        <li><b data-i18n="s3T">Pick a folder and ask</b><span data-i18n="s3D">Choose your project folder, type what you want done and watch it happen.</span></li>
+      </ol>
+      <a class="btn-gold" href="https://github.com/Beks1k/Archangel/releases/latest" data-i18n="download">Download for Windows</a>
+      <p class="req" data-i18n="req">Windows 10 or 11. A new build is published on every change.</p>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <p data-i18n="disclaimer">Archangel is an independent open-source project. It isn't made or endorsed by Anthropic. Claude and Claude Code are products of Anthropic.</p>
+    <a href="https://github.com/Beks1k/Archangel" data-i18n="source">Source on GitHub</a>
+  </footer>
+
+  <script src="main.js"></script>
+</body>
+</html>
