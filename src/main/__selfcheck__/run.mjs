@@ -81,6 +81,34 @@ assert.deepEqual(h, [
   { kind: 'assistant', id: 'm2', text: 'A\n\nB' },
 ]);
 
+// per-block user text: a typed block survives a prepended <system-reminder> block
+assert.deepEqual(p.historyFromMessages([{ type: 'user', uuid: 'r1', parent_tool_use_id: null, message: { role: 'user', content: [
+  { type: 'text', text: '<system-reminder>ctx</system-reminder>' }, { type: 'text', text: 'my question' }] } }]), [{ kind: 'user', id: 'r1', text: 'my question' }]);
+
+// transcript chain across a compaction (file order, with a sidechain and non-chain entries)
+const tr = [
+  { type: 'user', uuid: 'a', parentUuid: null, message: { role: 'user', content: 'first prompt' } },
+  { type: 'assistant', uuid: 'b', parentUuid: 'a', message: { id: 'm1', content: [{ type: 'text', text: 'first answer' }] } },
+  { type: 'attachment', uuid: 'att', parentUuid: 'b' },
+  { type: 'user', uuid: 's1', parentUuid: 'b', isSidechain: true, message: { role: 'user', content: 'side' } },
+  { type: 'custom-title', title: 'x' },
+  { type: 'system', subtype: 'compact_boundary', uuid: 'c', parentUuid: null, logicalParentUuid: 'att' },
+  { type: 'user', uuid: 'd', parentUuid: 'c', isCompactSummary: true, isMeta: true, message: { role: 'user', content: 'This session is being continued…' } },
+  { type: 'user', uuid: 'e', parentUuid: 'd', message: { role: 'user', content: 'after compact' } },
+  { type: 'assistant', uuid: 'f', parentUuid: 'e', message: { id: 'm2', content: [{ type: 'text', text: 'ok' }] } },
+];
+assert.deepEqual(p.historyFromMessages(p.chainFromTranscript(tr)), [
+  { kind: 'user', id: 'a', text: 'first prompt' },
+  { kind: 'assistant', id: 'm1', text: 'first answer' },
+  { kind: 'compact', id: 'c' },
+  { kind: 'user', id: 'e', text: 'after compact' },
+  { kind: 'assistant', id: 'm2', text: 'ok' },
+]);
+assert.deepEqual(p.chainFromTranscript([]), []);
+assert.deepEqual(p.modelsFromSdk([{ value: 'opus', displayName: 'Opus', description: 'd' }, { junk: 1 }]), [{ value: 'opus', displayName: 'Opus', description: 'd' }]);
+assert.equal(p.validateSettings({ lastProjectDir: 'C:\\p' }).lastProjectDir, 'C:\\p');
+assert.equal(p.validateSettings({ lastProjectDir: 5 }).lastProjectDir, null);
+
 // context
 const c = p.contextFromApi({ totalTokens: 30000, maxTokens: 200000, percentage: 15, model: 'm', categories: [
   { name: 'Messages', tokens: 100, kind: 'used' }, { name: 'Free', tokens: 9e4, kind: 'free' }, { name: 'System', tokens: 5000, kind: 'used' }, { name: 'Buffer', tokens: 3000, kind: 'buffer' }, { name: 'Def', tokens: 9, kind: 'deferred' }] }, 7);

@@ -12,6 +12,7 @@ const api: ArchangelApi = {
   newSession: () => ipcRenderer.invoke(IPC.newSession),
   listSessions: (cwd) => ipcRenderer.invoke(IPC.listSessions, cwd),
   openSession: (args) => ipcRenderer.invoke(IPC.openSession, args),
+  setModel: (model) => ipcRenderer.invoke(IPC.setModel, model),
   respondPermission: (id, decision) => ipcRenderer.invoke(IPC.respondPermission, id, decision),
   getFileDiff: (path) => ipcRenderer.invoke(IPC.getFileDiff, path),
   refreshUsage: () => ipcRenderer.invoke(IPC.refreshUsage),

@@ -20,7 +20,7 @@ function emit(e: AgentEvent) {
   }
 }
 
-const session = new Session(emit, getSettings);
+const session = new Session(emit, getSettings, (patch) => { setSettings(patch); });
 
 function createWindow() {
   win = new BrowserWindow({
@@ -73,6 +73,7 @@ function registerIpc() {
   ipcMain.handle(IPC.newSession, () => session.newSession());
   ipcMain.handle(IPC.listSessions, (_e, cwd) => session.listSessions(cwd));
   ipcMain.handle(IPC.openSession, (_e, args) => session.openSession(args));
+  ipcMain.handle(IPC.setModel, (_e, model) => session.setModel(model));
   ipcMain.handle(IPC.respondPermission, (_e, id, decision) => session.respondPermission(String(id), decision === 'allow' ? 'allow' : 'deny'));
   ipcMain.handle(IPC.getFileDiff, (_e, path) => session.getFileDiff(path));
   ipcMain.handle(IPC.refreshUsage, () => session.refreshUsage());

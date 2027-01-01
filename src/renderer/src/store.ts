@@ -1,4 +1,4 @@
-import type { AgentEvent, ChangedFile, CommandEntry, ContextSnapshot, PermissionRequest, SessionState, SlashCommandInfo, UsageSnapshot } from '../../shared/ipc';
+import type { AgentEvent, ChangedFile, CommandEntry, ContextSnapshot, ModelOption, PermissionRequest, SessionState, SlashCommandInfo, UsageSnapshot } from '../../shared/ipc';
 
 export type SessionInfo = Extract<AgentEvent, { type: 'session' }>;
 export type RetryInfo = Extract<AgentEvent, { type: 'retry' }>;
@@ -10,6 +10,7 @@ export type ChatItem =
   | { kind: 'error'; id: string; message: string }
   | { kind: 'note'; id: string; text: string }
   | { kind: 'resumed'; id: string }
+  | { kind: 'compact'; id: string }
   | { kind: 'result'; id: string; ok: boolean; text: string; costUsd: number | null; durationMs: number | null };
 
 export interface AppState {
@@ -23,9 +24,10 @@ export interface AppState {
   retry: RetryInfo | null;
   context: ContextSnapshot | null;
   slash: SlashCommandInfo[];
+  models: { models: ModelOption[]; current: string } | null;
 }
 
-export const initialState: AppState = { items: [], commands: [], files: [], permissions: [], usage: null, session: null, state: 'idle', retry: null, context: null, slash: [] };
+export const initialState: AppState = { items: [], commands: [], files: [], permissions: [], usage: null, session: null, state: 'idle', retry: null, context: null, slash: [], models: null };
 
 export type Action = AgentEvent | { type: 'local_error'; message: string } | { type: 'perm_answered'; id: string };
 
@@ -95,12 +97,14 @@ export function reducer(s: AppState, e: Action): AppState {
     }
     case 'context':
       return { ...s, context: e.context };
+    case 'models':
+      return { ...s, models: { models: e.models, current: e.current } };
     case 'commands':
       return { ...s, slash: e.commands };
     case 'command_output':
       return { ...s, items: [...s.items, { kind: 'note', id: e.id, text: e.text }] };
     case 'cleared':
-      return { ...initialState, usage: s.usage };
+      return { ...initialState, usage: s.usage, models: s.models }; // list stays valid across sessions
     case 'alert':
       return s;
   }

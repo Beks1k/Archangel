@@ -1,6 +1,6 @@
 // Fake window.archangel for viewing the UI in a plain browser (vite dev). Never used in Electron:
 // main.tsx only imports this when import.meta.env.DEV and window.archangel is undefined.
-import { DEFAULT_SETTINGS, type AgentEvent, type ArchangelApi, type ContextSnapshot, type FileDiff, type SessionSummary, type Settings, type SlashCommandInfo, type UsageSnapshot } from '../../shared/ipc';
+import { DEFAULT_SETTINGS, type AgentEvent, type ArchangelApi, type ContextSnapshot, type FileDiff, type ModelOption, type SessionSummary, type Settings, type SlashCommandInfo, type UsageSnapshot } from '../../shared/ipc';
 
 if (!window.archangel) {
   const listeners = new Set<(e: AgentEvent) => void>();
@@ -35,11 +35,20 @@ if (!window.archangel) {
       { name: 'Autocompact buffer', tokens: 33000, kind: 'buffer' as const },
     ].sort((a, b) => b.tokens - a.tokens),
   });
+  const MODELS: ModelOption[] = [
+    { value: '', displayName: 'Default (recommended)', description: 'Claude Code picks the model for your plan' },
+    { value: 'opus', displayName: 'Opus 5.5', description: 'Most capable, for complex work' },
+    { value: 'sonnet', displayName: 'Sonnet 5.6', description: 'Fast and capable for everyday tasks' },
+    { value: 'haiku', displayName: 'Haiku 5.5', description: 'Fastest, for quick answers' },
+  ];
+  const saveSettings = (patch: Partial<Settings>) => { settings = { ...settings, ...patch }; localStorage.setItem(KEY, JSON.stringify(settings)); };
   function start(cwd: string, resumeId: string | null) {
     session = true;
+    saveSettings({ lastProjectDir: cwd });
     liveId = resumeId ?? `s-new-${Date.now()}`;
     emit({ type: 'session', sessionId: liveId, model: settings.model || 'claude-opus-5-5', cwd, claudePath: 'C:\\Users\\dev\\.local\\bin\\claude.exe', claudeVersion: '3.1.4 (Claude Code)' });
     emit({ type: 'commands', commands: slash });
+    emit({ type: 'models', models: MODELS, current: settings.model });
     emit({ type: 'context', context: ctx() });
   }
 
@@ -181,11 +190,19 @@ if (!window.archangel) {
           { kind: 'assistant', id: 'h2', text: 'Let me read `src/greet.ts` first.' },
           { kind: 'tool', id: 'h3', name: 'Read', input: { file_path: `${cwd}\\src\\greet.ts` }, isError: false, summary: '7 lines' },
           { kind: 'tool', id: 'h4', name: 'Bash', input: { command: 'npm test' }, isError: true, summary: 'Exit code 1' },
+          { kind: 'compact', id: 'h4c' },
+          { kind: 'user', id: 'h4u', text: 'Now add a **loud** option' },
           { kind: 'assistant', id: 'h5', text: 'Done: `greet()` now takes an optional **loud** flag.' },
         ] });
       } else ctxUsed = 18400;
       start(cwd, resumeId);
       emit({ type: 'state', state: 'idle' });
+    },
+    setModel: async (model) => {
+      if (running) throw new Error('A turn is running');
+      await wait(200);
+      saveSettings({ model });
+      emit({ type: 'models', models: MODELS, current: model });
     },
     respondPermission: async (id, d) => perms.get(id)?.(d),
     getFileDiff: async (p) => { await wait(150); return diffs.get(p) ?? null; },

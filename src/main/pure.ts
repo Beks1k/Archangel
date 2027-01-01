@@ -4,6 +4,7 @@ import {
   DEFAULT_SETTINGS,
   type ContextSnapshot,
   type HistoryItem,
+  type ModelOption,
   type SessionSummary,
   type Settings,
   type SlashCommandInfo,
@@ -34,6 +35,7 @@ export function validateSettings(raw: unknown, base: Settings = DEFAULT_SETTINGS
     theme: oneOf(THEMES, r.theme, base.theme),
     skipIntro: bool(r.skipIntro, base.skipIntro),
     defaultProjectDir: r.defaultProjectDir === null || absPath(r.defaultProjectDir) ? r.defaultProjectDir : base.defaultProjectDir,
+    lastProjectDir: r.lastProjectDir === null || absPath(r.lastProjectDir) ? r.lastProjectDir : base.lastProjectDir,
     model: typeof r.model === 'string' && r.model.length <= 200 ? r.model.trim() : base.model,
     permissionMode: oneOf(MODES, r.permissionMode, base.permissionMode),
     notifications: {
@@ -147,7 +149,7 @@ const textOf = (c: any): string =>
   typeof c === 'string' ? c : Array.isArray(c) ? c.filter((b) => b?.type === 'text').map((b) => b.text).join('\n') : '';
 
 /** Transcript text that is CLI bookkeeping, not something the user typed. */
-const NOISE = /^\s*(<local-command-|<system-reminder>|<command-message>|Caveat: The messages below|\[Request interrupted)/;
+const NOISE = /^\s*(<local-command-|<task-notification>|<system-reminder>|<command-message>|Caveat: The messages below|\[Request interrupted)/;
 
 /** A stored slash-command invocation ("<command-name>/x</command-name><command-args>a</command-args>") → "/x a". */
 function slashText(t: string): string | null {
@@ -162,7 +164,8 @@ export function historyFromMessages(msgs: any[]): HistoryItem[] {
   const items: HistoryItem[] = [];
   const tools = new Map<string, Extract<HistoryItem, { kind: 'tool' }>>();
   for (const m of Array.isArray(msgs) ? msgs : []) {
-    if (m?.parent_tool_use_id) continue; // subagent internals
+    if (m?.type === 'compact') { items.push({ kind: 'compact', id: String(m.uuid) }); continue; }
+    if (m?.parent_tool_use_id || m?.isSidechain) continue; // subagent internals
     // Meta prompts and the compaction summary are CLI-generated, not typed by the user.
     if (m.is_meta || m.isMeta || m.isCompactSummary) continue;
     const content = m?.message?.content;
@@ -174,8 +177,10 @@ export function historyFromMessages(msgs: any[]): HistoryItem[] {
           if (t) { t.isError = !!b.is_error; t.summary = textOf(b.content).slice(0, 300); }
         }
       }
-      const raw = textOf(content);
-      const text = slashText(raw) ?? (NOISE.test(raw) ? '' : raw.trim());
+      // Filter per text block: a typed block stays even when the CLI prepended a <system-reminder> block.
+      const blocks: string[] = typeof content === 'string' ? [content]
+        : Array.isArray(content) ? content.filter((b) => b?.type === 'text' && typeof b.text === 'string').map((b) => b.text) : [];
+      const text = blocks.map((b) => slashText(b) ?? (NOISE.test(b) ? '' : b.trim())).filter(Boolean).join('\n\n');
       if (text) items.push({ kind: 'user', id: String(m.uuid), text });
     } else if (m.type === 'assistant' && Array.isArray(content)) {
       const id = String(m.message.id ?? m.uuid);
@@ -218,4 +223,40 @@ export const commandsFromSdk = (list: any[]): SlashCommandInfo[] =>
     argumentHint: String(c.argumentHint ?? ''),
     aliases: Array.isArray(c.aliases) ? c.aliases.map(String) : [],
     builtin: !!c.builtin,
+  }));
+
+/**
+ * Main conversation chain of a transcript JSONL (entries in file order), oldest first, crossing compactions:
+ * walks parentUuid back from the last main-chain user/assistant entry; at a compact_boundary it continues from
+ * logicalParentUuid and leaves a {type:'compact'} marker. The result feeds historyFromMessages.
+ */
+export function chainFromTranscript(entries: any[]): any[] {
+  const byId = new Map<string, any>();
+  let leaf: any = null;
+  for (const e of entries) {
+    if (!e || typeof e.uuid !== 'string') continue;
+    byId.set(e.uuid, e);
+    if ((e.type === 'user' || e.type === 'assistant') && !e.isSidechain) leaf = e;
+  }
+  const out: any[] = [];
+  const seen = new Set<string>();
+  for (let cur = leaf; cur && !seen.has(cur.uuid); ) {
+    seen.add(cur.uuid);
+    let parent = cur.parentUuid;
+    if (cur.type === 'system' && cur.subtype === 'compact_boundary') {
+      out.push({ type: 'compact', uuid: cur.uuid });
+      parent = cur.logicalParentUuid || parent;
+    } else if (cur.type === 'user' || cur.type === 'assistant') {
+      out.push({ type: cur.type, uuid: cur.uuid, message: cur.message, parent_tool_use_id: null, isMeta: cur.isMeta, isCompactSummary: cur.isCompactSummary, isSidechain: cur.isSidechain });
+    }
+    cur = parent ? byId.get(parent) : null;
+  }
+  return out.reverse();
+}
+
+export const modelsFromSdk = (list: any[]): ModelOption[] =>
+  (Array.isArray(list) ? list : []).filter((m) => typeof m?.value === 'string').map((m) => ({
+    value: m.value,
+    displayName: String(m.displayName ?? m.value),
+    description: String(m.description ?? ''),
   }));

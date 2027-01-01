@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { ContextSnapshot, SessionState, SlashCommandInfo } from '../../../shared/ipc';
+import type { ContextSnapshot, ModelOption, SessionState, SlashCommandInfo } from '../../../shared/ipc';
 import { useT } from '../i18n';
 import type { ChatItem, RetryInfo } from '../store';
 import { Markdown } from './Markdown';
@@ -62,10 +62,11 @@ function Item({ item }: { item: ChatItem }) {
         </div>
       );
     case 'resumed':
+    case 'compact':
       return (
-        <div className="resumed" role="separator">
+        <div className={`resumed ${item.kind}`} role="separator">
           <span className="turn-rule" aria-hidden="true" />
-          <span>✦ {t('resumed')} ✦</span>
+          <span>✦ {t(item.kind === 'resumed' ? 'resumed' : 'compacted')} ✦</span>
           <span className="turn-rule" aria-hidden="true" />
         </div>
       );
@@ -122,6 +123,60 @@ function ContextMeter({ ctx }: { ctx: ContextSnapshot | null }) {
   );
 }
 
+type Models = { models: ModelOption[]; current: string } | null;
+
+/** Label for a model value: the reported displayName, else the raw id. */
+export function modelName(t: ReturnType<typeof useT>['t'], models: Models, value: string): string {
+  const o = models?.models.find((m) => m.value === value);
+  return o ? o.displayName : value || t('modelDefault');
+}
+
+function ModelPicker({ models, fallback, busy, onPick }: { models: Models; fallback: string | null; busy: boolean; onPick: (v: string) => void }) {
+  const { t } = useT();
+  const [open, setOpen] = useState(false);
+  const [sel, setSel] = useState(0);
+  const list = models?.models ?? [];
+  const name = models ? modelName(t, models, models.current) : fallback ?? '—';
+  const disabled = busy || !models || list.length === 0;
+  const choose = (v: string) => { setOpen(false); if (v !== models?.current) onPick(v); };
+  useEffect(() => { if (busy) setOpen(false); }, [busy]);
+  return (
+    <div className="model-pick" onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setOpen(false); }}>
+      <button
+        type="button" className="model-btn" disabled={disabled}
+        aria-haspopup="listbox" aria-expanded={open} aria-controls={open ? 'model-list' : undefined}
+        aria-label={t('modelPick', { name })} title={busy ? t('modelBusy') : !models ? t('modelNoList') : t('modelPick', { name })}
+        onClick={() => { setSel(Math.max(0, list.findIndex((m) => m.value === models?.current))); setOpen((o) => !o); }}
+        onKeyDown={(e) => {
+          if (!open) return;
+          if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); setSel((sel + (e.key === 'ArrowDown' ? 1 : -1) + list.length) % list.length); }
+          else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); choose(list[sel].value); }
+          else if (e.key === 'Escape') { e.preventDefault(); setOpen(false); }
+        }}
+        aria-activedescendant={open ? `model-${sel}` : undefined}
+      >
+        <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M8 1.5l1.6 4.9H14.5l-4 2.9 1.6 4.9L8 11.3l-4.1 2.9 1.6-4.9-4-2.9h4.9z" fill="currentColor" /></svg>
+        <span className="model-name">{name}</span>
+        <span className="chev" aria-hidden="true">▾</span>
+      </button>
+      {open && (
+        <ul className="model-pop" id="model-list" role="listbox" aria-label={t('model')}>
+          {list.map((m, i) => (
+            <li
+              key={m.value || 'default'} id={`model-${i}`} role="option" aria-selected={m.value === models?.current}
+              className={`${i === sel ? 'on' : ''}${m.value === models?.current ? ' current' : ''}`}
+              onMouseDown={(e) => { e.preventDefault(); choose(m.value); }} onMouseMove={() => setSel(i)}
+            >
+              <span className="model-opt-name">{m.displayName}</span>
+              <span className="model-opt-desc">{m.description}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 /** Commands matching a draft like "/pl"; null when the popover should not show. */
 export function matchSlash(draft: string, list: SlashCommandInfo[]): SlashCommandInfo[] | null {
   const m = /^\/(\S*)$/.exec(draft);
@@ -134,8 +189,11 @@ export function matchSlash(draft: string, list: SlashCommandInfo[]): SlashComman
 }
 
 export function Chat({
-  items, state, retry, cwd, onPickFolder, onNewChat, onSend, onStop, context, slash,
+  items, state, retry, cwd, onPickFolder, onNewChat, onSend, onStop, context, slash, models, sessionModel, onSetModel,
 }: {
+  models: Models;
+  sessionModel: string | null;
+  onSetModel: (v: string) => void;
   context: ContextSnapshot | null;
   slash: SlashCommandInfo[];
   items: ChatItem[];
@@ -175,7 +233,10 @@ export function Chat({
         </button>
         <button className="btn ghost" onClick={onNewChat}>{t('newChat')}</button>
       </header>
-      <ContextMeter ctx={context} />
+      <div className="chat-strip">
+        <ContextMeter ctx={context} />
+        <ModelPicker models={models} fallback={sessionModel} busy={busy} onPick={onSetModel} />
+      </div>
       <div className="chat-scroll scroll" ref={ref} onScroll={onScroll} aria-live="polite" aria-relevant="additions">
         {items.length === 0 ? <p className="empty">{t('chatEmpty')}</p> : items.map((it) => <Item key={`${it.kind}-${it.id}`} item={it} />)}
       </div>

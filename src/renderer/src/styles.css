@@ -565,3 +565,32 @@ input[type='range'] { accent-color: var(--gold); width: 200px; }
 .slash-arg { grid-area: a; font-family: var(--f-mono); font-size: 11px; color: var(--text-3); }
 .slash-badge { grid-area: b; font-size: 10px; padding: 0 6px; border: 1px solid var(--line-strong); border-radius: 3px; color: var(--gold); }
 .slash-desc { grid-area: d; font-size: 11.5px; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ——— chat strip: context + model ——— */
+.chat-strip { position: relative; flex: none; display: flex; align-items: center; gap: 10px; padding-right: 12px; }
+.chat-strip .ctx { flex: 1; min-width: 0; padding-top: 6px; }
+.model-pick { position: relative; flex: none; margin-top: 6px; }
+.model-btn {
+  display: flex; align-items: center; gap: 6px; max-width: 190px; padding: 2px 9px; cursor: pointer; font-size: 11.5px;
+  color: var(--gold-hi); background: var(--gold-soft); border: 1px solid var(--line-strong); border-radius: 999px;
+}
+.model-btn:hover:not(:disabled) { border-color: var(--gold); box-shadow: 0 0 12px var(--gold-soft); }
+.model-btn:disabled { cursor: default; opacity: 0.6; }
+.model-btn svg { color: var(--gold); flex: none; }
+.model-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.model-btn .chev { width: auto; color: var(--gold); }
+.model-pop {
+  position: absolute; z-index: 11; right: 0; top: calc(100% + 6px); width: 280px; margin: 0; padding: 4px; list-style: none;
+  background: var(--panel-solid); border: 1px solid var(--line-strong); border-radius: var(--r-m); box-shadow: var(--shadow), 0 0 30px var(--gold-soft);
+}
+.model-pop li { display: flex; flex-direction: column; padding: 6px 10px; border-radius: var(--r-s); cursor: pointer; border-left: 2px solid transparent; }
+.model-pop li.on { background: var(--gold-soft); }
+.model-pop li.current { border-left-color: var(--gold); }
+.model-opt-name { font-weight: 600; color: var(--text); }
+.model-pop li.current .model-opt-name { color: var(--gold-hi); }
+.model-pop li.current .model-opt-name::after { content: ' ✦'; color: var(--gold); }
+.model-opt-desc { font-size: 11.5px; color: var(--text-2); }
+select.text-input { cursor: pointer; }
+select.text-input option { background: var(--panel-solid); color: var(--text); }
+.resumed.compact { color: var(--azure); text-shadow: none; }
+select#model { width: min(440px, 100%); }

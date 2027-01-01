@@ -162,6 +162,12 @@ const en = {
   slashList: 'Slash commands',
   slashBuiltin: 'built-in',
   commandOutput: 'Command output',
+  compacted: 'Conversation compacted here',
+  modelPick: 'Model: {name}. Change model',
+  modelBusy: 'You can change the model when the current turn finishes.',
+  modelNoList: 'The model list is not reported yet; start a session first.',
+  modelFailed: 'Could not change the model: {msg}',
+  modelCustom: '{id} (custom)',
 } as const;
 
 export type Key = keyof typeof en;
@@ -322,6 +328,12 @@ const ru: Dict = {
   slashList: 'Слэш-команды',
   slashBuiltin: 'встроенная',
   commandOutput: 'Вывод команды',
+  compacted: 'Здесь диалог был сжат',
+  modelPick: 'Модель: {name}. Сменить модель',
+  modelBusy: 'Модель можно сменить, когда текущий ответ завершится.',
+  modelNoList: 'Список моделей пока неизвестен; сначала начните сессию.',
+  modelFailed: 'Не удалось сменить модель: {msg}',
+  modelCustom: '{id} (своя)',
 };
 
 const dicts: Record<Language, Dict> = { en, ru };

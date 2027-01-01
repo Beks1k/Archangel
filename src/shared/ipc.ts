@@ -17,6 +17,8 @@ export interface Settings {
   /** Model alias or id passed to Claude Code; '' = Claude Code's own default. */
   model: string;
   permissionMode: PermissionMode;
+  /** Folder of the last opened/used session; main keeps it updated. The renderer reopens its newest session on start. */
+  lastProjectDir: string | null;
   notifications: Record<AlertKind, boolean>;
   sound: {
     enabled: boolean;
@@ -35,6 +37,7 @@ export const DEFAULT_SETTINGS: Settings = {
   defaultProjectDir: null,
   model: '',
   permissionMode: 'default',
+  lastProjectDir: null,
   notifications: { taskFinished: true, permissionNeeded: true, error: true },
   sound: { enabled: true, choice: 'chime', customPath: null, volume: 0.6 },
 };
@@ -117,7 +120,17 @@ export interface SessionSummary {
 export type HistoryItem =
   | { kind: 'user'; id: string; text: string }
   | { kind: 'assistant'; id: string; text: string }
-  | { kind: 'tool'; id: string; name: string; input: Record<string, unknown>; isError: boolean; summary: string };
+  | { kind: 'tool'; id: string; name: string; input: Record<string, unknown>; isError: boolean; summary: string }
+  /** The conversation was compacted here (earlier items are from before the compaction). */
+  | { kind: 'compact'; id: string };
+
+/** A model the live session offers (SDK supportedModels). */
+export interface ModelOption {
+  /** Passed to setModel / settings.model. */
+  value: string;
+  displayName: string;
+  description: string;
+}
 
 /** Context window usage as reported by the SDK (getContextUsage); never estimated by the app. */
 export interface ContextSnapshot {
@@ -176,6 +189,8 @@ export type AgentEvent =
   | { type: 'commands'; commands: SlashCommandInfo[] }
   /** Output of a local slash command (system local_command_output), shown in chat as a system note. */
   | { type: 'command_output'; id: string; text: string }
+  /** Models the live session offers and the one in use ('' = Claude Code default); sent after init and after setModel. */
+  | { type: 'models'; models: ModelOption[]; current: string }
   /** Renderer plays the configured sound; main already decided the category is enabled. */
   | { type: 'alert'; kind: AlertKind }
   /** Full reset after newSession(). */
@@ -211,6 +226,11 @@ export interface ArchangelApi {
    * Then emits 'session', 'commands' and 'context'. sendPrompt continues this session.
    */
   openSession(args: { cwd: string; resumeId: string | null }): Promise<void>;
+  /**
+   * Switches the model: applies it to the live session (SDK setModel, works mid-conversation when idle)
+   * and saves it as settings.model for future sessions. '' = Claude Code default. Emits 'models'.
+   */
+  setModel(model: string): Promise<void>;
   respondPermission(id: string, decision: 'allow' | 'deny'): Promise<void>;
   getFileDiff(path: string): Promise<FileDiff | null>;
   /** Re-queries usage (starts a lightweight control session if none); also emits a 'usage' event. */
@@ -231,6 +251,7 @@ export const IPC = {
   newSession: 'agent:new',
   listSessions: 'sessions:list',
   openSession: 'sessions:open',
+  setModel: 'agent:setModel',
   respondPermission: 'agent:permission',
   getFileDiff: 'files:diff',
   refreshUsage: 'usage:refresh',

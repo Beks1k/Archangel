@@ -21,7 +21,7 @@ export function App({ initial }: { initial: Settings }) {
   const [tab, setTab] = useState<'main' | 'settings'>('main');
   const [intro, setIntro] = useState(!initial.skipIntro);
   const [s, dispatch] = useReducer(reducer, initialState);
-  const [cwd, setCwd] = useState<string | null>(initial.defaultProjectDir);
+  const [cwd, setCwd] = useState<string | null>(initial.lastProjectDir ?? initial.defaultProjectDir);
   const [diffPath, setDiffPath] = useState<string | null>(null);
   const [sessions, setSessions] = useState<SessionSummary[] | null>(null);
   const cwdRef = useRef(cwd);
@@ -47,6 +47,17 @@ export function App({ initial }: { initial: Settings }) {
     );
   }, []);
   useEffect(() => loadSessions(cwd), [cwd, loadSessions]);
+
+  // On launch, reopen the newest session of the last folder so the previous conversation is on screen.
+  const booted = useRef(false);
+  useEffect(() => {
+    const dir = cwdRef.current;
+    if (booted.current || !dir) return;
+    booted.current = true;
+    window.archangel.listSessions(dir)
+      .then((list) => window.archangel.openSession({ cwd: dir, resumeId: list[0]?.sessionId ?? null }))
+      .catch((e) => dispatch({ type: 'local_error', message: t('openFailed', { msg: msg(e) }) }));
+  }, [t]);
 
   useEffect(
     () =>
@@ -110,6 +121,15 @@ export function App({ initial }: { initial: Settings }) {
     }
   };
 
+  const changeModel = async (model: string) => {
+    try {
+      await window.archangel.setModel(model);
+      setSettings((prev) => ({ ...prev, model })); // main saved it as settings.model
+    } catch (e) {
+      dispatch({ type: 'local_error', message: t('modelFailed', { msg: msg(e) }) });
+    }
+  };
+
   const answer = async (id: string, d: 'allow' | 'deny') => {
     await window.archangel.respondPermission(id, d);
     dispatch({ type: 'perm_answered', id });
@@ -150,7 +170,7 @@ export function App({ initial }: { initial: Settings }) {
               <Panel id="center" defaultSize="55" minSize={340} className="panel-wrap">
                 <Group orientation="vertical" className="group" defaultLayout={v.defaultLayout} onLayoutChanged={v.onLayoutChanged}>
                   <Panel id="chat" defaultSize="64" minSize={180} className="panel-wrap">
-                    <Chat context={s.context} slash={s.slash} items={s.items} state={s.state} retry={s.retry} cwd={cwd} onPickFolder={pickFolder} onNewChat={newChat} onSend={send} onStop={() => void window.archangel.stop()} />
+                    <Chat models={s.models} sessionModel={s.session?.model ?? null} onSetModel={changeModel} context={s.context} slash={s.slash} items={s.items} state={s.state} retry={s.retry} cwd={cwd} onPickFolder={pickFolder} onNewChat={newChat} onSend={send} onStop={() => void window.archangel.stop()} />
                   </Panel>
                   <Separator className="sep h" />
                   <Panel id="log" defaultSize="36" minSize={90} className="panel-wrap">
@@ -165,7 +185,7 @@ export function App({ initial }: { initial: Settings }) {
             </Group>
           </main>
           <div id="pane-settings" role="tabpanel" aria-labelledby="tab-settings" className={`tab-pane${tab === 'settings' ? '' : ' hidden'}`} inert={tab !== 'settings'}>
-            <SettingsTab settings={settings} update={update} saveError={saveError} />
+            <SettingsTab settings={settings} update={update} saveError={saveError} models={s.models?.models ?? null} onSetModel={changeModel} busy={s.state !== 'idle'} />
           </div>
         </div>
 

@@ -10,14 +10,14 @@ import {
   type SDKUserMessage,
 } from '@anthropic-ai/claude-agent-sdk';
 import { randomUUID } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { readdir, readFile } from 'node:fs/promises';
 import { statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { isAbsolute, relative, resolve } from 'node:path';
-import type { AgentEvent, CommandEntry, FileDiff, SendPromptArgs, SessionSummary, Settings, UsageSnapshot } from '../shared/ipc';
+import { isAbsolute, join, relative, resolve } from 'node:path';
+import type { AgentEvent, CommandEntry, FileDiff, ModelOption, SendPromptArgs, SessionSummary, Settings, UsageSnapshot } from '../shared/ipc';
 import { buildEnv, CLAUDE_NOT_FOUND, claudeVersion, findClaude } from './claude';
 import { log } from './log';
-import { commandsFromSdk, contextFromApi, diffStats, fileKind, historyFromMessages, INTERRUPTED, retryEvent, sessionsFromSdk, parseExitCode, unavailableUsage, unifiedDiff, usageFromApi, usageFromRateLimit } from './pure';
+import { chainFromTranscript, commandsFromSdk, modelsFromSdk, contextFromApi, diffStats, fileKind, historyFromMessages, INTERRUPTED, retryEvent, sessionsFromSdk, parseExitCode, unavailableUsage, unifiedDiff, usageFromApi, usageFromRateLimit } from './pure';
 
 const FILE_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
 /** Shell tools shown in the command log (Claude Code on Windows often uses PowerShell instead of Bash). */
@@ -61,7 +61,40 @@ class Inbox implements AsyncIterable<SDKUserMessage> {
   }
 }
 
-interface Live { q: Query; inbox: Inbox; cwd: string; claudePath: string; }
+// shortcut: history shows the last 2000 items; raise if users need more of very long sessions.
+const HISTORY_CAP = 2000;
+
+/** Folder Claude Code stores transcripts in (~/.claude/projects, or $CLAUDE_CONFIG_DIR/projects). */
+const projectsDir = () => join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'), 'projects');
+
+/** <projects>/<encoded cwd>/<id>.jsonl, or any project folder holding <id>.jsonl. Read-only. */
+async function findTranscript(cwd: string, id: string): Promise<string | null> {
+  const root = projectsDir();
+  const isFile = (p: string) => { try { return statSync(p).isFile(); } catch { return false; } };
+  const direct = join(root, cwd.replace(/[^a-zA-Z0-9]/g, '-'), `${id}.jsonl`);
+  if (isFile(direct)) return direct;
+  for (const d of await readdir(root).catch(() => [] as string[])) if (isFile(join(root, d, `${id}.jsonl`))) return join(root, d, `${id}.jsonl`);
+  return null;
+}
+
+/** Full history across compactions from the transcript file; falls back to the SDK's getSessionMessages. */
+async function loadHistory(cwd: string, id: string) {
+  try {
+    const file = await findTranscript(cwd, id);
+    if (file) {
+      const entries = (await readFile(file, 'utf8')).split('\n').map((l) => { try { return l ? JSON.parse(l) : null; } catch { return null; } });
+      const chain = chainFromTranscript(entries);
+      if (chain.length) return historyFromMessages(chain).slice(-HISTORY_CAP);
+    }
+  } catch (e) {
+    log('transcript read failed', msg(e));
+  }
+  const msgs = await getSessionMessages(id, { dir: cwd });
+  if (!msgs.length) throw new Error(`Session ${id} was not found in ${cwd}.`);
+  return historyFromMessages(msgs).slice(-HISTORY_CAP);
+}
+
+interface Live { q: Query; inbox: Inbox; cwd: string; claudePath: string; sessionId: string; model: string; version: string | null; }
 interface Tracked { path: string; rel: string; before: string | null; emitted: boolean; }
 type Finish = (allow: boolean, byUser: boolean) => void;
 
@@ -85,9 +118,13 @@ export class Session {
   private retryShown = false;
   private loggedShapes = new Set<string>();
 
-  constructor(emit: (e: AgentEvent) => void, settings: () => Settings) {
+  private save: (patch: Partial<Settings>) => void;
+  private models: ModelOption[] = [];
+
+  constructor(emit: (e: AgentEvent) => void, settings: () => Settings, save: (patch: Partial<Settings>) => void = () => {}) {
     this.emit = emit;
     this.settings = settings;
+    this.save = save;
   }
 
   // ---------- public API ----------
@@ -102,6 +139,7 @@ export class Session {
       throw new Error(`This chat runs in ${this.live.cwd}. Start a new chat to use another folder.`);
     }
     if (!this.live) this.start(resolve(cwd), null);
+    this.rememberDir(this.live!.cwd);
     this.running = true;
     this.emit({ type: 'user_message', id: randomUUID(), text: prompt });
     this.emit({ type: 'state', state: 'running' });
@@ -134,12 +172,32 @@ export class Session {
     if (resumeId !== null && (typeof resumeId !== 'string' || !UUID_RE.test(resumeId))) throw new Error('Invalid session id.');
     if (this.running) throw new Error('A turn is already running. Stop it or wait for it to finish.');
     this.reset();
-    if (resumeId) {
-      const msgs = await getSessionMessages(resumeId, { dir: cwd });
-      if (!msgs.length) throw new Error(`Session ${resumeId} was not found in ${cwd}.`);
-      this.emit({ type: 'history', sessionId: resumeId, items: historyFromMessages(msgs) });
-    }
+    if (resumeId) this.emit({ type: 'history', sessionId: resumeId, items: await loadHistory(cwd, resumeId) });
     this.start(cwd, resumeId);
+    this.rememberDir(cwd);
+  }
+
+  /** Applies a model to the live session (between turns) and saves it for future sessions. '' = default. */
+  async setModel(model: string): Promise<void> {
+    if (typeof model !== 'string' || model.length > 200) throw new Error('Invalid model.');
+    model = model.trim();
+    if (this.running) throw new Error('Wait for the current turn to finish before switching models.');
+    const live = this.live;
+    if (live) {
+      await live.q.setModel(model || undefined);
+      live.model = model || 'default';
+    }
+    this.save({ model });
+    this.emit({ type: 'models', models: this.models, current: model });
+    if (live) this.emitSession(live);
+  }
+
+  private rememberDir(cwd: string) {
+    if (this.settings().lastProjectDir !== cwd) this.save({ lastProjectDir: cwd });
+  }
+
+  private emitSession(live: Live) {
+    this.emit({ type: 'session', sessionId: live.sessionId, model: live.model, cwd: live.cwd, claudePath: live.claudePath, claudeVersion: live.version });
   }
 
   private reset() {
@@ -225,23 +283,31 @@ export class Session {
         stderr: (d) => { this.stderrTail = (this.stderrTail + d).slice(-1500); log('[claude stderr]', d.trimEnd()); },
       },
     });
-    this.live = { q, inbox, cwd, claudePath };
+    this.live = { q, inbox, cwd, claudePath, sessionId, model: s.model || 'default', version: null };
     this.emit({ type: 'state', state: 'starting' });
     void this.pump(this.live);
-    void this.afterStart(this.live, sessionId, s.model);
+    void this.afterStart(this.live);
   }
 
   /** Control requests that work before any prompt: session info, slash commands, context. */
-  private async afterStart(live: Live, sessionId: string, model: string) {
+  private async afterStart(live: Live) {
     try {
       const cmds = await withTimeout(live.q.supportedCommands(), 60_000, 'Loading slash commands');
       if (this.live !== live) return;
-      if (!this.initSeen) {
-        this.emit({ type: 'session', sessionId, model: model || 'default', cwd: live.cwd, claudePath: live.claudePath, claudeVersion: await claudeVersion(live.claudePath) });
-      }
+      live.version ??= await claudeVersion(live.claudePath);
+      if (!this.initSeen) this.emitSession(live);
       this.emit({ type: 'commands', commands: commandsFromSdk(cmds) });
     } catch (e) {
       log('supportedCommands failed', msg(e));
+    }
+    try {
+      const models = modelsFromSdk(await withTimeout(live.q.supportedModels(), 30_000, 'Loading models'));
+      if (this.live === live) {
+        this.models = models;
+        this.emit({ type: 'models', models, current: this.settings().model });
+      }
+    } catch (e) {
+      log('supportedModels failed', msg(e));
     }
     if (this.live === live) {
       if (!this.running) this.emit({ type: 'state', state: 'idle' }); // ready for a prompt
@@ -295,7 +361,8 @@ export class Session {
           this.initSeen = true;
           void (async () => {
             const claudeVer = m.claude_code_version || (await claudeVersion(live.claudePath));
-            this.emit({ type: 'session', sessionId: m.session_id, model: m.model, cwd: m.cwd, claudePath: live.claudePath, claudeVersion: claudeVer });
+            Object.assign(live, { sessionId: m.session_id, model: m.model, version: claudeVer });
+            this.emitSession(live);
           })();
           if (first) void this.refreshUsage();
         } else if (m.subtype === 'commands_changed') {

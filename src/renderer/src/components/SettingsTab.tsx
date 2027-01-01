@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react';
-import type { AlertKind, BuiltinSound, PermissionMode, Settings } from '../../../shared/ipc';
+import type { AlertKind, BuiltinSound, ModelOption, PermissionMode, Settings } from '../../../shared/ipc';
 import { useT, type Key } from '../i18n';
 import { playSound } from '../sound';
 
@@ -44,7 +44,15 @@ function Segmented<V extends string>({ name, value, options, onChange, label }: 
   );
 }
 
-export function SettingsTab({ settings, update, saveError }: { settings: Settings; update: (patch: Partial<Settings>) => void; saveError: string | null }) {
+export function SettingsTab({
+  settings, update, saveError, models, onSetModel, busy,
+}: {
+  settings: Settings; update: (patch: Partial<Settings>) => void; saveError: string | null;
+  /** Reported by the live session; null → free-text field. */
+  models: ModelOption[] | null;
+  onSetModel: (v: string) => void;
+  busy: boolean;
+}) {
   const { t } = useT();
   const [soundError, setSoundError] = useState(false);
   const s = settings;
@@ -122,12 +130,22 @@ export function SettingsTab({ settings, update, saveError }: { settings: Setting
           </div>
           <div className="row">
             <label className="row-label" htmlFor="model">{t('model')}</label>
-            <input id="model" className="text-input" list="model-list" value={s.model} placeholder={t('modelDefault')} onChange={(e) => update({ model: e.target.value.trim() })} spellCheck={false} />
-            <datalist id="model-list">
-              <option value="opus" />
-              <option value="sonnet" />
-              <option value="haiku" />
-            </datalist>
+            {models && models.length ? (
+              <select id="model" className="text-input" value={s.model} disabled={busy} title={busy ? t('modelBusy') : undefined} onChange={(e) => onSetModel(e.target.value)}>
+                {!models.some((m) => m.value === '') && <option value="">{t('modelDefault')}</option>}
+                {models.map((m) => <option key={m.value || 'default'} value={m.value}>{m.displayName}{m.description ? ` — ${m.description}` : ''}</option>)}
+                {s.model && !models.some((m) => m.value === s.model) && <option value={s.model}>{t('modelCustom', { id: s.model })}</option>}
+              </select>
+            ) : (
+              <>
+                <input id="model" className="text-input" list="model-list" value={s.model} placeholder={t('modelDefault')} onChange={(e) => update({ model: e.target.value.trim() })} spellCheck={false} />
+                <datalist id="model-list">
+                  <option value="opus" />
+                  <option value="sonnet" />
+                  <option value="haiku" />
+                </datalist>
+              </>
+            )}
           </div>
           <p className="muted small">{t('modelHint')}</p>
           <fieldset className="modes">
